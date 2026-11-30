@@ -120,7 +120,7 @@ async function leituraRapida(cfg, snap, avisa) {
 async function lerNotifs(cfg) {
   const { f } = criarFetcher();
   const r = await lerNotificacoesEscritorio(f, { pausa, campos: { email: cfg.notifCampoEmail, sistema: cfg.notifCampoSistema }, modelo: cfg.notifModelo });
-  await st().set({ [CHAVE_NOTIF]: { fonte: 'onvio', em: Date.now(), total: r.total, campos: r.campos, modelo: r.modelo, itens: r.itens } });
+  await st().set({ [CHAVE_NOTIF]: { fonte: 'onvio', em: Date.now(), total: r.total, recusados: r.recusados || 0, campos: r.campos, modelo: r.modelo, itens: r.itens } });
 }
 export const CHAVE_NOTIF_ESTADO = 'monitor-notificacoes-estado';
 let lendoNotif = false;
