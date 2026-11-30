@@ -183,13 +183,14 @@
   // mas sem ter enviado"): enquanto a camada prepara o rascunho (recarrega, vai ao item, abre o renomear ou a tela do analista, já no padrão),
   // esta tela cobre o Onvio e mostra o passo; sai quando está pronto, quando algo falha (aí o quadro diz o quê), em 75 s ou pelo botão.
   let tCobertura = null, cobrindoCamada = false;
-  // o aviso de carregando no MEIO do vão entre o título do painel e os setores (o painel diz onde um termina e o outro começa); sem folga
+  // o aviso de carregando no vão entre o título do painel e os setores, perto dos setores (o painel diz onde um termina e o outro começa); sem folga
   // suficiente ou sem a medida, fica no lugar do CSS (ao lado dos setores, ou embaixo do cabeçalho em tela estreita)
   let cabecalho = null;
   function posicionarAviso() {
     if (!cabecalho) return;
     const w = cv.offsetWidth || 200, vao = cabecalho.seg - cabecalho.fim;
-    if (vao >= w + 24) { cv.style.top = '20px'; cv.style.right = 'auto'; cv.style.left = Math.round(cabecalho.fim + (vao - w) / 2) + 'px'; }
+    // perto dos setores, com 28 px de folga (Josué, 30/11/2026: "deixe ele mais pro lado dos setores"); não passa do fim do título
+    if (vao >= w + 40) { cv.style.top = '20px'; cv.style.right = 'auto'; cv.style.left = Math.round(Math.max(cabecalho.fim + 12, cabecalho.seg - w - 28)) + 'px'; }
     else { cv.style.top = '78px'; cv.style.right = 'auto'; cv.style.left = '90px'; }
   }
   const aplicarTema = t => { cv.dataset.t = t === 'light' || t === 'dark' ? t : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); };
