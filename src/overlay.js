@@ -38,14 +38,16 @@
     #av{position:absolute;top:0;left:0;right:0;z-index:2;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:14px 16px;background:#7A1F12;color:#fff;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35)}
     #vp{pointer-events:auto;position:fixed;right:16px;bottom:16px;width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#101820;border:1px solid #C9D3DC;border-top:3px solid #3C659B;border-radius:8px;box-shadow:0 8px 24px rgba(16,24,32,.24),0 2px 6px rgba(16,24,32,.14);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;padding:10px 12px 12px}
     #vp[hidden],#hl[hidden],#cv[hidden]{display:none}
-    #cv{pointer-events:auto;position:fixed;inset:0;background:#0B1015;color:#E8EDF2;display:grid;place-items:center;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-    #cv .cvi{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:460px;padding:24px;text-align:center}
-    #cv b{font-size:17px} #cv p{margin:0;color:#AAB7C2;min-height:2.8em}
-    #cv .cvs{width:34px;height:34px;border-radius:50%;border:3px solid rgba(140,198,236,.25);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
+    /* aviso de "carregando" no topo da extensão enquanto ela prepara a tela do Onvio por baixo (Josué, 30/11/2026: "a extensão fica aberta enquanto
+       mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
+    #cv{pointer-events:auto;position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 32px));background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:8px 8px 8px 14px;box-shadow:0 8px 24px rgba(16,24,32,.35);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+    #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    #cv .cvs{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
     @media (prefers-reduced-motion:reduce){#cv .cvs{animation:none;border-color:#8CC6EC}}
-    #cv button{margin-top:6px;font:600 13px system-ui,sans-serif;height:34px;padding:0 14px;border-radius:4px;border:1px solid #3a4a58;background:transparent;color:#E8EDF2;cursor:pointer}
+    #cv button{flex:none;font:600 12px system-ui,sans-serif;height:26px;padding:0 12px;border-radius:999px;border:1px solid #3a4a58;background:transparent;color:#E8EDF2;cursor:pointer}
     #cv button:hover{background:#1E2831} #cv button:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
+    #cv:not([hidden]) ~ #vp,#cv:not([hidden]) ~ #hl,#cv:not([hidden]) ~ .mk2{display:none}      /* os contornos do Onvio de baixo só aparecem quando a extensão sai */
     #vp.cima{bottom:auto;top:16px}
     #vp .top{display:flex;align-items:center;gap:8px}
     #vp .eti{display:inline-flex;align-items:center;gap:5px;color:#3C659B;font-weight:700;font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
@@ -70,7 +72,7 @@
   </style>
   <button id="b" type="button" aria-label="Abrir o Hub de Monitoramento" title="Hub de Monitoramento (Alt+Shift+M)"><span class="mk"><img alt="" src="${chrome.runtime.getURL('hub/logo.svg')}"><span id="n" hidden></span></span><span class="tx"><b>Monitoramento</b><small id="bs">Portal do Cliente</small></span></button>
   <div id="v" hidden role="dialog" aria-modal="true" aria-label="Hub de Monitoramento do Portal"><div id="av" hidden role="alert"><span id="avt"></span><button type="button" id="avr">Recarregar a página</button><button type="button" id="avf" class="s">Fechar</button></div></div>
-  <div id="cv" hidden role="status" aria-live="polite"><div class="cvi"><div class="cvs" aria-hidden="true"></div><b>Preparando a tela no Onvio</b><p id="cvt"></p><button type="button" id="cvb">Mostrar o Onvio agora</button></div></div>
+  <div id="cv" hidden role="status" aria-live="polite"><div class="cvs" aria-hidden="true"></div><span id="cvt"></span><button type="button" id="cvb" title="Esconde a extensão e mostra o Onvio agora">Ver o Onvio</button></div>
   <div id="hl" hidden></div><section id="vp" hidden aria-label="Vendo no portal"></section>`;
   document.documentElement.appendChild(host);
   const b = root.getElementById('b'), v = root.getElementById('v'), nBadge = root.getElementById('n'), av = root.getElementById('av'), vp = root.getElementById('vp'), hl = root.getElementById('hl'), cv = root.getElementById('cv'), cvt = root.getElementById('cvt');
@@ -172,12 +174,25 @@
   // Tela de espera por cima do Onvio (Josué, 30/11/2026: "a extensão só vai sair quando o Onvio de baixo estiver com a tela nas configurações,
   // mas sem ter enviado"): enquanto a camada prepara o rascunho (recarrega, vai ao item, abre o renomear ou a tela do analista, já no padrão),
   // esta tela cobre o Onvio e mostra o passo; sai quando está pronto, quando algo falha (aí o quadro diz o quê), em 75 s ou pelo botão.
-  let tCobertura = null;
-  function mostrarCobertura(texto) {
-    cv.hidden = false; cvt.textContent = texto || ''; b.hidden = true;
+  let tCobertura = null, cobrindoCamada = false;
+  // a camada (o painel) fica aberta por cima durante a preparação; reabre sozinha se a página recarregar (sem apagar a barra)
+  function garantirCamada() {
+    if (!vivo()) return;
+    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1'); v.appendChild(frame); }
+    v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
+  }
+  function mostrarCobertura(texto, camada = false) {
+    cv.hidden = false; cvt.textContent = texto || '';
+    if (camada) { cobrindoCamada = true; garantirCamada(); } else b.hidden = true;
     clearTimeout(tCobertura); tCobertura = setTimeout(liberarCobertura, 75000);
   }
-  function liberarCobertura() { clearTimeout(tCobertura); if (!cv.hidden) { cv.hidden = true; if (v.hidden && vp.hidden) b.hidden = false; } }
+  function liberarCobertura() {
+    clearTimeout(tCobertura);
+    if (cv.hidden) return;
+    cv.hidden = true;
+    if (cobrindoCamada) { cobrindoCamada = false; fechar(); }          // pronto: a extensão sai e o Onvio de baixo aparece
+    else if (v.hidden && vp.hidden) b.hidden = false;
+  }
   root.getElementById('cvb').addEventListener('click', e => { if (e.isTrusted) liberarCobertura(); });
   function estadoBusca(cls, texto) {
     if (cls === 'no' || (cls === 'ok' && !(barra && barra.preparando))) liberarCobertura();
@@ -232,7 +247,8 @@
     acharNaTela.nota = nota;
     if (!melhor) return null;
     const linha = melhor.closest('tr,[role="row"],li');
-    if (linha) { const r = linha.getBoundingClientRect(); if (r.height && r.height <= 120) return linha; }
+    // só vale como "a linha" se for UMA linha: um contêiner de várias linhas baixas (3 linhas de 30 px) não é (tem mais de um campo de marcar)
+    if (linha && linha.querySelectorAll('input[type="checkbox"]').length <= 1) { const r = linha.getBoundingClientRect(); if (r.height && r.height <= 120) return linha; }
     return melhor;
   }
   // contornos das linhas que a camada trocou na tela do analista (laranja: "isto muda"), além do contorno azul do título
@@ -478,7 +494,11 @@
     return /(^|[\s-])(checked|is-checked|marcad)/i.test(cl) ? true : null;
   }
   function clicarCaixa(el) {
-    if (el.matches('input[type="checkbox"]') && !visivelEl(el)) { const lb = el.closest('label') || (el.id && el.ownerDocument.querySelector(`label[for="${CSS.escape(el.id)}"]`)); if (lb) return clicarNavegacao(lb); }
+    if (el.matches('input[type="checkbox"]') && !visivelEl(el)) {      // campo escondido com um desenho por cima: clica no rótulo ou no desenho
+      const lb = el.closest('label') || (el.id && el.ownerDocument.querySelector(`label[for="${CSS.escape(el.id)}"]`));
+      if (lb) return clicarNavegacao(lb);
+      const caixa = el.parentElement; if (caixa) return clicarNavegacao(caixa);
+    }
     clicarNavegacao(el);
   }
   const selecionado = b => {
@@ -555,16 +575,42 @@
     const d = barra.diagRasc = { caixa: false, gerenciar: false, renomear: false, campo: false, itens: [] };
     const falha = txt => { if (!barra) return; barra.preparando = false; laco = setInterval(posicionar, 700); estadoBusca('no', `${txt} Nada foi gravado. Faça o renomear à mão ou volte e corrija pela extensão.`); };
     estadoBusca('', 'Selecionando o arquivo na lista…');
-    // a caixa de marcar do arquivo fica numa célula ao lado do nome: sobe do nome até o menor ancestral com UMA caixa visível (o cabeçalho
-    // "marcar todos" tem a sua, então um ancestral com várias não é a linha)
-    let cx = null;
-    for (let c = barra.el, k = 0; c && k < 10 && !cx; k++, c = c.parentElement) {
-      const cs = [...c.querySelectorAll(CAIXA)].filter(visivelEl);
-      if (cs.length === 1) cx = cs[0]; else if (cs.length > 1) break;
+    // a lista do Gestão se reordena depois de carregar, reaproveitando as linhas: espera o arquivo ficar no mesmo lugar (a mesma linha em
+    // leituras seguidas), marca a caixa dele e CONFERE que a linha marcada ainda é a do arquivo; se a lista mexeu, desmarca e tenta de novo
+    const linhaDaCaixa = el => { for (let c = el, k = 0; c && k < 10; k++, c = c.parentElement) { let cs = [...c.querySelectorAll('input[type="checkbox"]')]; if (!cs.length) cs = [...c.querySelectorAll('[role="checkbox"]')].filter(visivelEl); if (cs.length === 1) return { cx: cs[0], linha: c }; if (cs.length > 1) return null; } return null; };
+    let cx = null, escolhido = false;
+    for (let tentativa = 0; tentativa < 3 && !escolhido && ativo(); tentativa++) {
+      let antesEl = null, antesTopo = null, estavel = 0, el = null;
+      for (let t = 0; t < 30 && ativo() && estavel < 4; t++) {                 // 4 leituras seguidas iguais (1,6 s) = a lista assentou
+        el = acharNaTela(a.destaque, false); const topo = el ? Math.round(retangulo(el).top) : null;
+        estavel = el && el === antesEl && topo === antesTopo ? estavel + 1 : 0;
+        antesEl = el; antesTopo = topo; if (estavel < 4) await esperaMs(400);
+      }
+      if (!ativo()) return;
+      if (!el || !el.isConnected) return falha('Não consegui fixar a linha do arquivo na lista (ela continuou mudando).');
+      barra.el = el; posicionar();
+      const ach = linhaDaCaixa(el); d.caixa = !!ach;
+      if (!ach) return falha('Achei o arquivo, mas não achei a caixa de marcar dele na lista.');
+      cx = ach.cx;
+      if (estadoCaixa(cx) !== true) {
+        clicarCaixa(cx); await esperaMs(400);
+        // o campo pode estar escondido com um desenho por cima: tenta o rótulo, o contêiner e cada peça visível dentro dele, até marcar
+        const pai = cx.closest('label') || cx.parentElement;
+        const pecas = pai ? [pai, ...[...pai.querySelectorAll('*')].filter(e => e !== cx && visivelEl(e))] : [];
+        for (const peca of pecas) { if (estadoCaixa(cx) === true || !ativo()) break; clicarNavegacao(peca); await esperaMs(350); }
+        if (estadoCaixa(cx) !== true) return falha('Cliquei na caixa do arquivo, mas ela não ficou marcada.');
+      }
+      await esperaMs(500); if (!ativo()) return;
+      // a linha marcada ainda é a do arquivo?
+      // (sobe da caixa até o menor ancestral que tem o nome do arquivo; se ele tem mais de uma caixa, a caixa marcada não é da linha dele)
+      let certa = false;
+      for (let c = cx, k = 0; c && k < 10; k++, c = c.parentElement) {
+        if (ver.normalizar(textoEl(c)).includes(ver.normalizar(a.destaque))) { certa = c.querySelectorAll('input[type="checkbox"]').length === 1; break; }
+      }
+      if (certa) { escolhido = true; barra.caixaMarcada = cx; }
+      else { clicarCaixa(cx); await esperaMs(400); }                           // a lista mexeu: desmarca e tenta de novo
     }
-    d.caixa = !!cx;
-    if (!cx) return falha('Achei o arquivo, mas não achei a caixa de marcar dele na lista.');
-    if (cx && estadoCaixa(cx) !== true) { clicarCaixa(cx); barra.caixaMarcada = cx; await esperaMs(500); }
+    if (!escolhido) return falha('A lista do Onvio continuou mudando e não consegui marcar o arquivo certo.');
     if (!ativo()) return;
     estadoBusca('', 'Abrindo Gerenciar…');
     const ger = acharItem(ver.ehMenuGerenciar); d.gerenciar = !!ger;
@@ -778,8 +824,8 @@
     if (!vivo()) return avisarOrfao();
     if (!ver) { try { ver = await import(chrome.runtime.getURL('src/ver-portal.js')); } catch (e) { return; } }
     const alvo = ver.alvoSeguro(bruto); if (!alvo) return;
-    if (alvo.padrao || alvo.rascunho) mostrarCobertura('Abrindo o Onvio…');      // a camada só sai quando a tela de baixo estiver pronta
-    fechar();
+    // com rascunho ou tela já no padrão, a extensão FICA aberta (com o aviso de carregando) e só sai quando a tela de baixo está pronta
+    if (alvo.padrao || alvo.rascunho) mostrarCobertura('Abrindo o Onvio…', true); else fechar();
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
     // vai direto, sem perguntar (Josué, 27/11/2026: "nada ainda"): se uma leitura estava andando nesta aba, ela solta a vez ao sair e recomeça depois
@@ -797,7 +843,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { if (a.padrao || a.rascunho) mostrarCobertura('Procurando o item no Onvio…'); mostrarBarra(a); } }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { if (a.padrao || a.rascunho) mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
