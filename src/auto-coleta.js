@@ -7,7 +7,7 @@ import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes
 import { loadConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from './config.js';
 export const CHAVE_PASTAS_MODELO = 'monitor-pastas-modelo';
 import { loadSnapshot, saveSnapshot, saveSnapshotCompleto, duracaoDe as duracao } from './snapshot.js';
-import { puxarTreinados, CHAVE_HUB_ESTADO } from './hub-treinados.js';
+import { REGRA_TREINADAS, puxarTreinados, CHAVE_HUB_ESTADO } from './hub-treinados.js';
 import { lerEnviosPorSolicitacao, assinaturaTreinadas } from './solicitacoes.js';
 import { rodarHistorico } from './historico-auto.js';
 
@@ -150,7 +150,8 @@ export async function rodarTreinados() {
     const cfg = await loadConfig();
     if (!String(cfg.hubCodigo || '').trim() || cfg.hubAuto === false) return;
     const e = (await st().get(CHAVE_HUB_ESTADO))[CHAVE_HUB_ESTADO], agora = Date.now();
-    if (e && agora - (e.em || 0) < (e.ok ? (cfg.horasAuto || 6) * 3600 * 1000 : 10 * 60 * 1000)) return;
+    // lista puxada com uma regra antiga (antes da conferência dos contatos, 0.43.3): puxa de novo já
+    if (e && (!e.ok || e.regra === REGRA_TREINADAS) && agora - (e.em || 0) < (e.ok ? (cfg.horasAuto || 6) * 3600 * 1000 : 10 * 60 * 1000)) return;
     await puxarTreinados();
   } catch (x) { /* só os treinados falharam */ }
 }
