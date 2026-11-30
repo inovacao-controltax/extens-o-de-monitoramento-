@@ -44,6 +44,10 @@
        1800 px desce para baixo do cabeçalho, à esquerda, para não cobrir os setores */
     #cv{pointer-events:auto;position:fixed;top:20px;right:1080px;display:flex;align-items:center;gap:8px;max-width:230px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
     @media (max-width:1800px){#cv{top:78px;left:90px;right:auto}}
+    /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema); as regras ficam DEPOIS das de #cv e valem mais (atributo) */
+    #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 4px 14px rgba(16,24,32,.18)}
+    #cv[data-t="light"] .cvs{border-color:rgba(60,101,155,.25);border-top-color:#3C659B}
+    #cv[data-t="light"] button{border-color:#C9D3DC;color:#101820} #cv[data-t="light"] button:hover{background:#F5F8FA}
     #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #cv .cvs{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
