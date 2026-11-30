@@ -53,7 +53,8 @@ const SETORES = ['Todos', 'Pessoal', 'Fiscal', 'Contábil'];
 // (src/overlay.js), com uma barra do que vai mudar; "Voltar e corrigir" volta a esta linha e abre a correção com a confirmação de sempre.
 // O endereço é o que o próprio Onvio dá para cada pasta (staffCenterViewPath, guardado na leitura); o das notificações, o aprendido.
 let urlNotifOnvio = '', urlNotifPessoa = '';      // tela de notificações do Onvio e o modelo da tela de cada funcionário ({contato}), aprendidos pela camada (monitor-url-notif2)
-const lerUrlNotif = v => { urlNotifOnvio = urlOnvio(v && v.url); urlNotifPessoa = v && typeof v.pessoa === 'string' && v.pessoa.includes('{contato}') ? v.pessoa : ''; };
+const lerUrlNotif = v => { urlNotifOnvio = v && v.direto === false ? '' : urlOnvio(v && v.url);      // só abre pelo menu: vai pelo Portal
+  urlNotifPessoa = v && typeof v.pessoa === 'string' && v.pessoa.includes('{contato}') ? v.pessoa : ''; };
 const urlOnvio = urlDoOnvio;
 const verPasta = id => urlOnvio(real() && real().ver && real().ver[id]);
 function verEmpresaUrl(cnpj) {

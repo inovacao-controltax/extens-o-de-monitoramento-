@@ -388,24 +388,28 @@
   }
   // a lista mudou? (assinatura do texto da tela, para não procurar o nome antes de a página nova chegar)
   const assinaturaTela = () => { let t = '', k = 0; for (const n of textos(20000)) { t += '|' + n.nodeValue; if (++k > 4000) break; } let h = 0; for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return h + ':' + t.length; };
-  // a seta "próxima página" da paginação (pelo nome, pela setinha ou, entre os 4 botões de navegação, o terceiro)
-  function acharProxima() {
+  // botões da paginação: "Próxima página" e "Primeira página" (pelo nome do botão, pela setinha ou pela posição entre os 4 botões
+  // de navegação). No Onvio real: button.btn.btn-outline-primary com aria-label "Próxima página" (diagnóstico de 30/11/2026).
+  function acharNavPagina(qual) {
+    const dica = qual === 'primeira' ? /primeir|first/i : /pr[oó]xim|next|seguinte|avan[cç]/i;
+    const seta = qual === 'primeira' ? /^(«|\|<|\|‹|⏮|⇤)$/ : /^(›|>|→)$/;
     for (const el of elementos()) {
       if (el.childElementCount > 4) continue;
       const t = el.textContent; if (!t || t.length > 40 || !ver.paginaDe(t) || !visivelEl(el)) continue;
       let c = el.parentElement;
       for (let k = 0; k < 4 && c; k++, c = c.parentElement) {
-        const bts = [...c.querySelectorAll('button, a, [role="button"]')].filter(visivelEl);
-        const pelaDica = bts.find(b => /pr[oó]xim|next|seguinte|avan[cç]/i.test([b.getAttribute('aria-label'), b.title, b.getAttribute('ng-click'), b.className].filter(Boolean).join(' ')));
+        const bts = [...c.querySelectorAll('button, a, [role="button"]')].filter(b => visivelEl(b) && !b.disabled && b.getAttribute('aria-disabled') !== 'true');
+        const pelaDica = bts.find(b => dica.test([b.getAttribute('aria-label'), b.title].filter(Boolean).join(' ')));
         if (pelaDica) return pelaDica;
-        const pelaSeta = bts.find(b => /^(›|>|»|→)$/.test(textoEl(b)));
+        const pelaSeta = bts.find(b => seta.test(textoEl(b)));
         if (pelaSeta) return pelaSeta;
         const nav = bts.filter(b => !textoEl(b) || /^[‹›<>«»|]+$/.test(textoEl(b)));
-        if (nav.length === 4) return nav[2];
+        if (nav.length === 4) return nav[qual === 'primeira' ? 0 : 2];
       }
     }
     return null;
   }
+  const acharProxima = () => acharNavPagina('proxima');
   function irParaPagina(n) {
     const ir = acharIrAPagina(); if (!ir) return false;
     const v = ir.campo.ownerDocument.defaultView || window, set = Object.getOwnPropertyDescriptor(v.HTMLInputElement.prototype, 'value').set;
@@ -427,50 +431,58 @@
     if (!ativo() || barra.el) return;
     const pag = lerPaginacao();
     if (!(pag && pag.total > 1)) setTimeout(() => { if (ativo() && barra && !barra.el) barra.soExato = false; }, 6000);
-    if (pag && pag.total > 1 && acharIrAPagina()) {
+    if (pag && pag.total > 1 && (acharProxima() || acharIrAPagina())) {
       barra.paginando = true;
+      const d = barra.diagPag = { total: pag.total, ir: !!acharIrAPagina(), proxima: !!acharProxima(), trocou: 0, naoTrocou: 0, modo: acharProxima() ? 'seta' : 'ir' };
+      const esperarPagina = async (n, antes) => {        // até 7,5 s: a paginação mostra a página n e a lista muda
+        for (let t = 0; t < 25 && ativo(); t++) { await esperaMs(300); const p = lerPaginacao(); if (p && p.atual === n && assinaturaTela() !== antes) return true; }
+        return false;
+      };
+      const pelaSeta = async n => {                         // "Primeira página" se precisa voltar; depois "Próxima página" até a n
+        let p = lerPaginacao(); if (!p) return false;
+        if (p.atual > n) { const b = acharNavPagina('primeira'); if (!b) return false; const a = assinaturaTela(); clicarNavegacao(b); if (!(await esperarPagina(1, a))) return false; p = lerPaginacao(); }
+        for (let g = 0; p && p.atual < n && g < 500 && ativo(); g++) {
+          const b = acharProxima(); if (!b) return false;
+          const a = assinaturaTela(), proxima = p.atual + 1; clicarNavegacao(b);
+          if (!(await esperarPagina(proxima, a))) return false;
+          p = lerPaginacao();
+        }
+        return !!p && p.atual === n;
+      };
+      const irPara = async n => {                           // pela seta e, se não der, pelo "Ir a página" (ou o contrário, o que funcionou por último)
+        for (const modo of d.modo === 'seta' ? ['seta', 'ir'] : ['ir', 'seta']) {
+          if (!ativo()) return false;
+          if (modo === 'seta' ? await pelaSeta(n) : (await (async () => { const a = assinaturaTela(); return irParaPagina(n) && esperarPagina(n, a); })())) { d.modo = modo; d.trocou++; return true; }
+        }
+        d.naoTrocou++; return false;
+      };
+      const olharPagina = async n => {                      // o nome exato nesta página (o parecido fica guardado para o fim)
+        for (let t = 0; t < 4 && ativo() && !barra.el; t++) {
+          const el = acharNaTela(alvo.destaque, true, 2);
+          if (el) { barra.el = el; barra.pagina = n; barra.rolou = true; try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { /* sem rolagem */ } return; }
+          if (!barra.parecida) { const q = acharNaTela(alvo.destaque, true, 1); if (q) barra.parecida = { pagina: n, texto: textoEl(q).slice(0, 60) }; }
+          await esperaMs(300);
+        }
+      };
       try {
-        let modo = 'ir';
-        barra.diagPag = { total: pag.total, ir: !!acharIrAPagina(), proxima: !!acharProxima(), trocou: 0, naoTrocou: 0, modo };
+        await olharPagina(pag.atual);
         for (let i = 1; i < pag.total && ativo() && !barra.el; i++) {
-          const n = ((pag.atual - 1 + i) % pag.total) + 1, antes = assinaturaTela();
+          const n = ((pag.atual - 1 + i) % pag.total) + 1;
           estadoBusca('', `Procurando ${alvo.destaque} na página ${n} de ${pag.total}…`);
-          const trocar = () => (modo === 'ir' ? irParaPagina(n) : (() => { const b = acharProxima(); if (b) clicarNavegacao(b); return !!b; })());
-          if (!trocar()) { barra.diag = 'não consegui trocar de página'; break; }
-          let ok = false;
-          for (let t = 0; t < 25 && ativo(); t++) {         // até 7,5 s: a paginação mostra a página nova e a lista muda
-            await esperaMs(300);
-            const p = lerPaginacao();
-            if (p && p.atual === n && assinaturaTela() !== antes) { ok = true; break; }
-          }
-          if (!ativo()) return;
-          if (!ok && modo === 'ir' && acharProxima()) {     // o "Ir" não trocou a página: tenta pela seta de próxima
-            modo = barra.diagPag.modo = 'seta'; barra.diagPag.naoTrocou++;
-            const p0 = lerPaginacao(); if (p0 && p0.atual !== n - 1) { barra.diag = `o "Ir a página" não trocou a página (ficou na ${p0.atual})`; }
-            const b = acharProxima(); if (b) { clicarNavegacao(b); for (let t = 0; t < 25 && ativo(); t++) { await esperaMs(300); const p = lerPaginacao(); if (p && p.atual === n) { ok = true; break; } } }
-          }
-          if (ok) barra.diagPag.trocou++; else barra.diagPag.naoTrocou++;
-          await esperaMs(400);                               // a grade termina de desenhar as linhas
-          for (let t = 0; t < 4 && ativo() && !barra.el; t++) {
-            const el = acharNaTela(alvo.destaque, true, 2);
-            if (el) { barra.el = el; barra.pagina = n; barra.rolou = true; try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { /* sem rolagem */ } break; }
-            if (!barra.parecida) { const q = acharNaTela(alvo.destaque, true, 1); if (q) barra.parecida = { pagina: n, texto: textoEl(q).slice(0, 60) }; }
-            await esperaMs(300);
-          }
-          if (barra.diagPag.naoTrocou >= 3 && !barra.diagPag.trocou) { barra.diag = 'a página da lista não troca (nem pelo "Ir a página" nem pela seta)'; break; }
+          if (!(await irPara(n))) { barra.diag = `não consegui ir à página ${n} (nem pela seta nem pelo "Ir a página")`; break; }
+          await esperaMs(400);                               // a lista termina de desenhar
+          await olharPagina(n);
         }
       } finally { if (barra) { barra.paginando = false; if (barra.el && !barra.pagina) barra.pagina = (lerPaginacao() || {}).atual || 0; } }
       if (!ativo() || barra.el) return;
       if (laco) { clearInterval(laco); laco = null; }
       barra.soExato = false;
-      if (barra.parecida) {      // nenhum com o nome exato: aponta o parecido (outro formato ou nome mais longo) e diz em que página está
+      if (barra.parecida) {      // nenhum com o nome exato: volta ao mais parecido (outro formato ou nome mais longo) e avisa
         const pq = barra.parecida;
-        if (barra.diagPag && barra.diagPag.modo === 'ir' && irParaPagina(pq.pagina)) {
-          await esperaMs(1500); if (!ativo()) return;
-          Object.assign(barra, { t0: Date.now(), el: null, rolou: false, pagina: pq.pagina });
-          if (laco) clearInterval(laco); laco = setInterval(procurar, 700); procurar();
-          return;
-        }
+        estadoBusca('', `Voltando à página ${pq.pagina}, a do nome mais parecido…`);
+        barra.paginando = true; const foi = await irPara(pq.pagina); if (barra) barra.paginando = false;
+        if (!ativo()) return;
+        if (foi) { Object.assign(barra, { t0: Date.now(), el: null, rolou: false, pagina: pq.pagina }); laco = setInterval(procurar, 700); procurar(); return; }
         return estadoBusca('no', `Não achei exatamente ${alvo.destaque}. O mais parecido está na página ${pq.pagina}: "${pq.texto}". Confira antes de corrigir.`);
       }
       estadoBusca('no', `Não achei ${alvo.destaque} nas ${pag.total} páginas da lista. [${[barra.diag, parecidoNaTela(alvo.destaque)].filter(Boolean).join('; ')}]`);
@@ -500,10 +512,12 @@
     estadoBusca('', 'Abrindo o Portal do Cliente…');
     const cfg = await ate(() => acharItem(ver.ehMenuConfig), 20000);
     if (!ativo()) return;
+    let deu404 = false;
     if (naTela()) {          // o endereço aprendido: procura o funcionário e vigia a página; deu "Página não encontrada", volta pelo menu
       procurarFuncionario(alvo, ativo);
       const r = await ate(() => (e404() ? 'erro' : barra && barra.el ? 'achou' : null), 6000);
       if (r !== 'erro') return;
+      deu404 = true; if (barra) barra.gen = (barra.gen || 0) + 1;      // para a procura desta página de erro
       if (laco) { clearInterval(laco); laco = null; }
     }
     if (!cfg) return estadoBusca('no', `Não achei o menu Configurações do Portal do Cliente. Abra Configurações › Notificações do Escritório e procure pelo nome (já copiado). [detalhe: ${vistos.sombras} componentes, ${vistos.quadros} quadros]`);
@@ -516,9 +530,13 @@
     const antes = location.href; clicarNavegacao(item);
     await ate(() => location.href !== antes, 5000); await espera(500);
     if (!ativo()) return;
-    if (location.href !== antes && !e404()) {        // guarda o endereço verdadeiro da tela: da próxima vez vai direto
-      const pessoa = aprendido && aprendido.pessoa && caminho(aprendido.url) === aqui() ? aprendido.pessoa : '';
-      try { chrome.storage.local.set({ 'monitor-url-notif2': { url: semIds(location.href), pessoa, em: Date.now(), fonte: 'menu' } }); } catch (e) { /* sem storage */ }
+    if ((location.href !== antes || deu404) && !e404()) {        // guarda o endereço verdadeiro da tela (e se ele só abre pelo menu)
+      const mesma = aprendido && aprendido.url && caminho(aprendido.url) === aqui();
+      const pessoa = mesma && aprendido.pessoa ? aprendido.pessoa : '';
+      // o Portal do Cliente real só abre esta tela pelo menu: o endereço direto dá "Página não encontrada" (30/11/2026). Lembrado, o
+      // "Ver no portal" não tenta mais o endereço direto (vai pelo Portal e pelo menu)
+      const direto = !(mesma && (deu404 || aprendido.direto === false));
+      try { chrome.storage.local.set({ 'monitor-url-notif2': { url: semIds(location.href), pessoa, em: Date.now(), fonte: 'menu', direto } }); } catch (e) { /* sem storage */ }
     }
     estadoBusca('', 'Procurando na tela do Onvio…');
     procurarFuncionario(alvo, ativo);
