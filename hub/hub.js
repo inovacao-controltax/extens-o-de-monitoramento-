@@ -14,6 +14,8 @@ import { confirmModal } from './config-view.js';
 import { copiarTexto } from '../src/copiar.js';
 import { urlDoOnvio, voltaDaUrl, voltaSegura, PORTAL_INICIO } from '../src/ver-portal.js';
 import { corpoDoPadrao, corrigirNotificacoes, desfazerNotificacoes, MOTIVOS_NOTIF } from '../src/corrigir-notif.js';
+import { tirarPermissao, devolverPermissao, MOTIVOS_PERM } from '../src/gestta-permissao.js';
+import { criarLeitorGestta, criarEscritorGestta } from '../src/gestta-tab.js';
 import { CHAVE_HIST, naoVistas, marcarVistas, evolucao, paraCsv, resumoDoDia } from '../src/historico.js';
 
 const $ = id => document.getElementById(id);
@@ -83,6 +85,7 @@ const acaoPasta = r => {
   if (r.vazia === false) return `<button type="button" class="btn btn-sm btn-perigo" data-lixeira-um-conteudo="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}" title="Esta pasta tem arquivos: ela e tudo dentro dela vão para a lixeira do Onvio (dá para restaurar de lá). Pede confirmação.">Lixeira</button>`;
   return '';
 };
+const acaoPerm = r => r.id && gsnap && gsnap.permissao ? `<button type="button" class="btn btn-sm btn-acao" data-perm-um="${esc(r.id)}" title="Tira de ${esc(r.nome)} a permissão ${esc(gsnap.permissao)} no Gestta (pede confirmação)">Tirar a permissão</button>` : '';
 const acaoNotif = r => r.contato && corpoDoPadrao(nsnap && nsnap.modelo && nsnap.modelo.campos) ? `<button type="button" class="btn btn-sm btn-acao" data-notif-um="${esc(r.contato)}">Colocar no padrão</button>` : '';
 // O que a barra do Onvio mostra para cada linha (só texto e o endereço; a barra confere de novo em src/ver-portal.js).
 const verAlvos = new Map();      // "lista:id" -> pedido, refeito a cada desenho
@@ -148,7 +151,7 @@ function focarLinha({ k, id, corrigir }, tentar) {
   }
   tr.scrollIntoView({ block: 'center' }); tr.classList.remove('linha-foco'); void tr.offsetWidth; tr.classList.add('linha-foco');
   if (!corrigir) return btn.focus({ preventScroll: true });
-  const a = tr.querySelector('[data-corrigir-um],[data-corrigir-manual],[data-lixeira-um],[data-lixeira-um-conteudo],[data-notif-um]');
+  const a = tr.querySelector('[data-corrigir-um],[data-corrigir-manual],[data-lixeira-um],[data-lixeira-um-conteudo],[data-notif-um],[data-perm-um]');
   if (a && !a.disabled) a.click(); else toast('Esta linha não tem correção automática.', 'warn');
 }
 // Janela para o arquivo sem competência: a pessoa digita a competência e confere o nome novo (pode ajustar). Nada é chutado.
@@ -225,8 +228,8 @@ const TABS = {
   // Josué, 30/11/2026: "nenhum analista ter permissão de anexar documentos não reconhecidos, a extensão tem que monitorar isso também" (é no Gestta)
   permissoes: { label: 'Anexar não reconhecidos', icon: I.shield, sev: 's-late', title: 'Funcionários que podem anexar documentos não reconhecidos',
     hint: 'Permissão do Gestta que nenhum analista deve ter', setores: r => String(r.setor || '').split(', ').filter(Boolean),
-    cols: [['Funcionário'], ['Setor', 'col-sec'], ['Papel no Gestta'], ['Situação']],
-    row: r => [`<span class="emp">${esc(r.nome)}</span>`, esc(r.setor || '—'), esc(papelGestta(r.role)), badge('Pode anexar não reconhecidos', 's-late')],
+    cols: [['Funcionário'], ['Setor', 'col-sec'], ['Papel no Gestta'], ['Situação'], ['', 'r']],
+    row: r => [`<span class="emp">${esc(r.nome)}</span>`, esc(r.setor || '—'), esc(papelGestta(r.role)), badge('Pode anexar não reconhecidos', 's-late'), celulaAcoes(acaoPerm(r))],
     step: r => [`Pode anexar documentos não reconhecidos · ${r.nome}`, 'No Gestta, tire a permissão do cadastro deste funcionário'] },
 };
 const KEYS = Object.keys(TABS);
@@ -234,6 +237,7 @@ function papelGestta(role) { const r = String(role || '').toUpperCase(); return 
 
 let correcoes = { rodadas: [] };      // registro das correções feitas no Onvio (nome antigo e novo), para desfazer: monitor-correcoes
 let correcoesPastas = { rodadas: [] };   // pastas enviadas para a lixeira do Onvio: monitor-correcoes-pastas
+let correcoesPerm = { rodadas: [] };     // permissões tiradas no Gestta (quem e o nome exato tirado), para devolver: monitor-correcoes-perm
 let correcoesNotif = { rodadas: [] };    // notificações colocadas no padrão (configuração antes e depois): monitor-correcoes-notif
 let corrigindo = null;               // { parar } enquanto uma rodada está andando
 let pastasModelo = null;     // { em, codigo, empresa, nomes }: as pastas da empresa modelo (9999), que são o padrão
@@ -459,7 +463,7 @@ function emDiaHtml() {
 function blockHtml(k) {
   const t = TABS[k], open = state.open[k];
   const f = falta(k), aviso = f ? `<p class="aviso-lendo${f.falhou ? ' falhou' : ''}" role="status">${f.falhou ? 'Sem dados: ' : 'Ainda lendo: '}${esc(f.txt)}${f.falhou ? '' : ' A lista abaixo pode mudar quando terminar.'}</p>` : '';
-  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? padraoNotifHtml() + corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}${k === 'pastas' ? padraoPastasHtml() : ''}</div></section>`;
+  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? padraoNotifHtml() + corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() + tirarPermHtml() + historicoPermHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}${k === 'pastas' ? padraoPastasHtml() : ''}</div></section>`;
 }
 
 // Resumo do dia: o que apareceu nas últimas 24 h e quanto cada monitor mudou desde ontem (do histórico; nada novo é lido nem notificado).
@@ -601,6 +605,68 @@ function historicoNotifHtml(l) {
   return `<div class="pl-bar"><div><span class="pl-t">Notificações colocadas no padrão</span><span class="muted"> · ${l.length} no histórico</span></div><button type="button" class="btn btn-sm" data-hist-csv="notif">Baixar CSV</button></div>
     <div class="pl-corpo"><details><summary style="cursor:pointer;color:var(--ink-2);padding:6px 0">Ver o histórico</summary><div class="tbl-wrap"><table class="pl-tab"><thead><tr><th>Quando</th><th>Funcionário</th><th>O que estava diferente</th><th>Ficou</th></tr></thead><tbody>${linhas}</tbody></table></div></details></div>`;
 }
+// ---- Anexar não reconhecidos: tirar a permissão no Gestta (Josué, 30/11/2026: "quero que coloque uma função na qual tire a permissão desses
+// analistas"). Rota mapeada pelo modo aprender (PUT admin/v2/company/user/{id}/permission); travas em src/gestta-permissao.js. ----
+const primeiraPerm = () => !correcoesPerm.rodadas.some(r => r.feitos.length);
+const ultimaPerm = () => { const l = correcoesPerm.rodadas.filter(r => r.feitos.length && !r.desfeita); return l.length ? l[l.length - 1] : null; };
+function tirarPermHtml() {
+  const linhas = falta('permissoes') ? [] : data('permissoes');
+  if (!linhas.length && !ultimaPerm()) return '';
+  const botao = linhas.length && gsnap && gsnap.permissao ? `<button type="button" class="btn btn-primary btn-sm" data-tirar-perm>${corrigindo ? 'Parar' : primeiraPerm() ? 'Tirar de 1 (teste)' : `Tirar de ${Math.min(linhas.length, MAX_RODADA)}`}</button>` : '';
+  const desfazer = ultimaPerm() && !corrigindo ? `<button type="button" class="btn btn-sm" data-devolver-perm>Devolver a última rodada (${ultimaPerm().feitos.length})</button>` : '';
+  return `<div class="pl-bar"><div><span class="pl-t">Tirar a permissão no Gestta</span><span class="muted"> · ${linhas.length} com a permissão</span></div><span style="display:inline-flex;gap:8px">${desfazer}${botao}</span></div>
+    <p class="note-txt" style="margin:0 16px 8px">Tira só a permissão <span class="num">${esc((gsnap && gsnap.permissao) || '—')}</span> de cada um, um por vez, conferindo o cadastro antes; as outras permissões ficam como estão e administradores nunca são mexidos. ${primeiraPerm() ? 'A primeira vez tira de <b>só 1</b>, para você conferir no Gestta.' : ''} Dá para devolver.</p>`;
+}
+function historicoPermHtml() {
+  const l = []; for (const r of correcoesPerm.rodadas.slice().reverse()) for (const f of (r.feitos || []).slice().reverse()) l.push({ em: r.em, nome: f.nome, tirou: (f.tirou || []).join(', '), desfeita: !!r.desfeita });
+  if (!l.length) return '';
+  const linhas = l.slice(0, 100).map(x => `<tr${x.desfeita ? ' style="opacity:.7"' : ''}><td class="num" style="white-space:nowrap">${esc(dataHora(x.em))}</td><td>${esc(x.nome)}</td><td><span class="num">${esc(x.tirou)}</span>${x.desfeita ? ' <span class="badge s-warn">devolvida</span>' : ''}</td></tr>`).join('');
+  return `<div class="pl-bar"><div><span class="pl-t">Permissões tiradas</span><span class="muted"> · ${l.length} no histórico</span></div></div>
+    <div class="pl-corpo"><details><summary style="cursor:pointer;color:var(--ink-2);padding:6px 0">Ver o histórico</summary><div class="tbl-wrap"><table class="pl-tab"><thead><tr><th>Quando</th><th>Funcionário</th><th>Permissão tirada</th></tr></thead><tbody>${linhas}</tbody></table></div></details></div>`;
+}
+// troca o sim/não na última leitura do Gestta guardada (sem reler): é o que o monitor mostra até a próxima leitura
+async function aplicarPermNaLeitura(ids, valor) {
+  try {
+    const x = (await chrome.storage.local.get('monitor-gestta'))['monitor-gestta']; if (!x || !Array.isArray(x.users)) return;
+    const s = new Set(ids); x.users.forEach(u => { if (u && s.has(u.id)) u.anexaNaoReconhecido = valor; });
+    await chrome.storage.local.set({ 'monitor-gestta': x }); gsnap = x;
+  } catch (e) { /* a próxima leitura acerta */ }
+}
+async function guardarPerm() { try { correcoesPerm.rodadas = correcoesPerm.rodadas.slice(-20); await chrome.storage.local.set({ 'monitor-correcoes-perm': correcoesPerm }); } catch (e) { /* só o registro */ } }
+async function tirarPermAgora(botao, soId = null) {
+  if (corrigindo) { if (soId) return toast('Espere a correção em andamento terminar.', 'warn'); corrigindo.parar = true; botao.textContent = 'Parando…'; return; }
+  const codigo = gsnap && gsnap.permissao; if (!codigo) return toast('A permissão ainda não foi identificada no Gestta.', 'warn');
+  const todas = data('permissoes').filter(r => r.id && (!soId || r.id === soId)); if (!todas.length) return;
+  const primeira = !soId && primeiraPerm(), itens = primeira ? todas.slice(0, 1) : todas.slice(0, MAX_RODADA);
+  const nomes = itens.slice(0, 10).map(i => `${i.nome} (${papelGestta(i.role)}${i.setor ? ' · ' + i.setor : ''})`).join('\n');
+  const okc = await confirmModal({ title: `Tirar a permissão de ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no Gestta?`, ok: 'Tirar a permissão',
+    text: `Permissão que sai: ${codigo}${gsnap.permissaoConfigurada ? '' : ' (achada pelo nome: confira se é a de anexar documentos não reconhecidos)'}\n\n${nomes}${itens.length > 10 ? `\n… e mais ${itens.length - 10}` : ''}\n\n${primeira ? 'Primeira vez: só este, para você conferir no Gestta antes de continuar. ' : ''}Um por vez, conferindo o cadastro antes; as outras permissões não mudam. Dá para devolver.` });
+  if (!okc) return;
+  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  corrigindo = { parar: false }; render(false);
+  const r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: p => toast(`Tirando a permissão… ${p.ok} de ${p.total}`) });
+  corrigindo = null;
+  if (r.feitos.length) {
+    correcoesPerm.rodadas = [...correcoesPerm.rodadas, { em: new Date().toISOString(), permissao: codigo, feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }];
+    await guardarPerm(); await aplicarPermNaLeitura(r.feitos.map(f => f.id), false);
+  }
+  const jaSem = r.falhas.filter(f => f.motivo === 'ja-sem'); if (jaSem.length) await aplicarPermNaLeitura(jaSem.map(f => f.id), false);   // tirada direto no Gestta: sai da lista
+  const motivo = r.falhas.length ? ` ${r.falhas.length} não alterado${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_PERM[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
+  toast(`Permissão tirada de ${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'}.${r.parou === 'sem-permissao' ? ' O Gestta recusou por falta de permissão: parei.' : r.parou === 'erros' ? ' Parei depois de 3 erros seguidos.' : r.parou === 'conferencia' ? ' A resposta do Gestta não bateu: devolvi a lista de antes e parei.' : ''}${motivo}${primeira && r.feitos.length ? ` Confira no Gestta as permissões de ${itens[0].nome}. Se estiver certo, clique de novo para os demais.` : ''}`, r.feitos.length ? 'ok' : 'warn');
+  recompute(); renderNav(); render(false);
+}
+async function devolverPermAgora() {
+  const rod = ultimaPerm(); if (!rod) return;
+  const okc = await confirmModal({ title: `Devolver a permissão a ${rod.feitos.length} funcionário${rod.feitos.length === 1 ? '' : 's'}?`, ok: 'Devolver', text: `${rod.feitos.slice(0, 10).map(f => f.nome).join('\n')}${rod.feitos.length > 10 ? `\n… e mais ${rod.feitos.length - 10}` : ''}\n\nCada um volta a ter ${rod.permissao || 'a permissão'}, só se ainda estiver sem ela; as outras permissões não mudam.` });
+  if (!okc) return;
+  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  corrigindo = { parar: false }; render(false);
+  const r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar });
+  corrigindo = null; rod.desfeita = true; await guardarPerm();
+  if (r.feitos.length) await aplicarPermNaLeitura(r.feitos.map(f => f.id), true);
+  toast(`Permissão devolvida a ${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'}.${r.falhas.length ? ` ${r.falhas.length} não foram mexidos: ${MOTIVOS_PERM[r.falhas[0].motivo] || r.falhas[0].motivo}.` : ''}`, r.feitos.length ? 'ok' : 'warn');
+  recompute(); renderNav(); render(false);
+}
 // ---- Notificações: colocar quem está fora do padrão igual ao usuário modelo (só a seção Solicitações de Serviço) ----
 const primeiraNotif = () => !correcoesNotif.rodadas.some(r => r.feitos.length);
 const ultimaNotif = () => { const l = correcoesNotif.rodadas.filter(r => r.feitos.length && !r.desfeita); return l.length ? l[l.length - 1] : null; };
@@ -723,6 +789,7 @@ function hojeHtml() {
     try {
       if (k === 'nomenclatura') { const { re } = compilePattern(cfg.filePattern); return re ? planoDeCorrecao(data(k), re, []).prontas.length : 0; }
       if (k === 'pastas') return gruposExcluiveis(data(k)).reduce((s, g) => s + g.itens.length, 0);
+      if (k === 'permissoes') return gsnap && gsnap.permissao ? data(k).filter(r => r.id).length : 0;
       if (k === 'notificacoes') return corpoDoPadrao(nsnap && nsnap.modelo && nsnap.modelo.campos) ? data(k).filter(r => r.situacao === 'difere').length : 0;
     } catch (e) { /* só o número */ }
     return 0;
@@ -730,7 +797,7 @@ function hojeHtml() {
   // Opção A com a barra da B (Josué, 27/11/2026): traço e fundo leve na cor da situação, ícone, etiqueta de situação e,
   // nos monitores que têm correção automática, a barra de quanto já está pronto para corrigir (azul).
   const SITUACAO = { 's-warn': 'Atenção', 's-soon': 'Atenção', 's-late': 'Atrasado' };
-  const COM_CORRECAO = new Set(['nomenclatura', 'pastas', 'notificacoes']);
+  const COM_CORRECAO = new Set(['nomenclatura', 'pastas', 'notificacoes', 'permissoes']);
   const kpis = `<div class="kpis">${KEYS.map(k => {
     const f = falta(k);
     if (f) return `<button type="button" class="kpi ${f.falhou ? 's-warn' : 's-lendo'}" data-go="${k}" aria-busy="${!f.falhou}"><span class="kpi-l"><span class="kpi-ic">${TABS[k].icon}</span>${esc(TABS[k].label)}</span><b class="kpi-n kpi-n-lendo">${f.falhou ? '—' : '<span class="gira" aria-hidden="true"></span>'}</b><span class="kpi-s">${esc(f.txt)}</span><span class="kpi-st"><i></i>${f.falhou ? 'Sem dados' : 'Lendo'}</span></button>`;
@@ -795,6 +862,9 @@ function render(animar = false) {
   v.querySelectorAll('[data-corrigir-manual]').forEach(e => e.addEventListener('click', () => corrigirManual(e, e.dataset.corrigirManual)));
   v.querySelectorAll('[data-lixeira-um]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, false, e.dataset.lixeiraUm)));
   v.querySelectorAll('[data-lixeira-um-conteudo]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, true, e.dataset.lixeiraUmConteudo)));
+  v.querySelectorAll('[data-perm-um]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e, e.dataset.permUm)));
+  v.querySelectorAll('[data-tirar-perm]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e)));
+  v.querySelectorAll('[data-devolver-perm]').forEach(e => e.addEventListener('click', devolverPermAgora));
   v.querySelectorAll('[data-notif-um]').forEach(e => e.addEventListener('click', () => corrigirNotifAgora(e, e.dataset.notifUm)));
   v.querySelectorAll('[data-corrigir-notif]').forEach(e => e.addEventListener('click', () => corrigirNotifAgora(e)));
   v.querySelectorAll('[data-desfazer-notif]').forEach(e => e.addEventListener('click', desfazerNotifAgora));
@@ -988,6 +1058,6 @@ try {
     if (ch['monitor-snapshot'] || ch['monitor-snapshot-completo'] || ch['monitor-notificacoes'] || ch['monitor-coleta-estado'] || ch['monitor-gestta'] || ch['monitor-gestta-estado']) { recompute(); atualizarPill(); renderSuave(); }
   });
   chrome.storage.local.get(['monitor-gestta', 'monitor-gestta-estado']).then(r => { gsnap = r['monitor-gestta'] || null; gestado = r['monitor-gestta-estado'] || null; recompute(); renderSuave(); });
-  chrome.storage.local.get(['monitor-notificacoes', 'monitor-notificacoes-estado', 'monitor-solicitacoes', CHAVE_DEMANDA, 'monitor-pastas-modelo', 'monitor-correcoes', 'monitor-correcoes-pastas', 'monitor-correcoes-notif', 'monitor-url-notif2', 'monitor-hub-estado', 'monitor-solicitacoes-estado', CHAVE_HIST]).then(r => { lerUrlNotif(r['monitor-url-notif2']); hubEst = r['monitor-hub-estado'] || null; solicEst = r['monitor-solicitacoes-estado'] || null; extrasProntos = true; correcoesNotif = r['monitor-correcoes-notif'] || { rodadas: [] }; correcoesPastas = r['monitor-correcoes-pastas'] || { rodadas: [] }; correcoes = r['monitor-correcoes'] || { rodadas: [] }; demandaHub = r[CHAVE_DEMANDA] || null; pastasModelo = r['monitor-pastas-modelo'] || null; hist = r[CHAVE_HIST] || null; sino(); ssnap = r['monitor-solicitacoes'] || null; nsnap = r['monitor-notificacoes'] || null; nestado = r['monitor-notificacoes-estado'] || null; recompute(); renderNav(); render(false); });
+  chrome.storage.local.get(['monitor-notificacoes', 'monitor-notificacoes-estado', 'monitor-solicitacoes', CHAVE_DEMANDA, 'monitor-pastas-modelo', 'monitor-correcoes', 'monitor-correcoes-pastas', 'monitor-correcoes-notif', 'monitor-correcoes-perm', 'monitor-url-notif2', 'monitor-hub-estado', 'monitor-solicitacoes-estado', CHAVE_HIST]).then(r => { lerUrlNotif(r['monitor-url-notif2']); hubEst = r['monitor-hub-estado'] || null; solicEst = r['monitor-solicitacoes-estado'] || null; extrasProntos = true; correcoesNotif = r['monitor-correcoes-notif'] || { rodadas: [] }; correcoesPerm = r['monitor-correcoes-perm'] || { rodadas: [] }; correcoesPastas = r['monitor-correcoes-pastas'] || { rodadas: [] }; correcoes = r['monitor-correcoes'] || { rodadas: [] }; demandaHub = r[CHAVE_DEMANDA] || null; pastasModelo = r['monitor-pastas-modelo'] || null; hist = r[CHAVE_HIST] || null; sino(); ssnap = r['monitor-solicitacoes'] || null; nsnap = r['monitor-notificacoes'] || null; nestado = r['monitor-notificacoes-estado'] || null; recompute(); renderNav(); render(false); });
   chrome.storage.local.get('monitor-coleta-estado').then(r => { andamento = r['monitor-coleta-estado'] || null; if (andamento) { recompute(); renderSuave(); } });
 } catch (e) { /* fora da extensão */ }
