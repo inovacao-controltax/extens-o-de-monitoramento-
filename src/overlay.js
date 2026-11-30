@@ -53,6 +53,8 @@
     #vp button.p{background:#3C659B;border-color:#3C659B;color:#fff} #vp button.p:hover{background:#335789} #vp button:not(.p):hover{background:#F5F8FA}
     #vp button.f{margin-left:auto;height:24px;padding:0 6px;border-color:transparent;color:#47545F;font-size:12px}
     #vp button:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
+    .mk2{position:fixed;pointer-events:none;border:2px solid #B5530C;border-radius:6px;box-shadow:0 0 0 3px rgba(181,83,12,.18)}
+    .mk2[hidden]{display:none}
     #hl{position:fixed;pointer-events:none;border:3px solid #3C659B;border-radius:6px;box-shadow:0 0 0 4px rgba(60,101,155,.28);animation:pul 1.4s ease-in-out infinite}
     @keyframes pul{50%{box-shadow:0 0 0 9px rgba(60,101,155,.12)}}
     @media (prefers-reduced-motion:reduce){#hl{animation:none}}
@@ -152,7 +154,7 @@
   const OLHO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   function esconderBarra(guardado = true) {
     if (laco) { clearInterval(laco); laco = null; }
-    barra = null; vp.hidden = true; hl.hidden = true; vp.innerHTML = '';
+    barra = null; vp.hidden = true; hl.hidden = true; vp.innerHTML = ''; limparMarcas();
     if (v.hidden) b.hidden = false;
     if (guardado && ver) { try { chrome.storage.local.remove(ver.CHAVE_VER); } catch (e) { /* extensão atualizada */ } }
   }
@@ -212,7 +214,20 @@
     if (linha) { const r = linha.getBoundingClientRect(); if (r.height && r.height <= 120) return linha; }
     return melhor;
   }
+  // contornos das linhas que a camada trocou na tela do analista (laranja: "isto muda"), além do contorno azul do título
+  let marcas = [];
+  function limparMarcas() { for (const m of marcas) m.caixa.remove(); marcas = []; }
+  function marcar(el) { const caixa = document.createElement('div'); caixa.className = 'mk2'; caixa.hidden = true; root.appendChild(caixa); marcas.push({ el, caixa }); }
+  function posicionarMarcas() {
+    for (const m of marcas) {
+      if (!m.el.isConnected) { m.caixa.hidden = true; continue; }
+      const r = retangulo(m.el);
+      if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) { m.caixa.hidden = true; continue; }
+      Object.assign(m.caixa.style, { left: (r.left - 4) + 'px', top: (r.top - 3) + 'px', width: (r.width + 8) + 'px', height: (r.height + 6) + 'px' }); m.caixa.hidden = false;
+    }
+  }
   function posicionar() {
+    posicionarMarcas();
     if (!barra || !barra.el || !barra.el.isConnected) { hl.hidden = true; return; }
     const r = retangulo(barra.el);
     if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) { hl.hidden = true; return; }
@@ -260,6 +275,7 @@
       `Situação: ${(vp.querySelector('.st') || {}).textContent || ''}`,
       `Paginação: ${pag ? `página ${pag.atual} de ${pag.total}` : 'não achada'} · Ir a página: ${ir ? `${desc(ir.campo)} + ${desc(ir.botao)}` : 'não achado'} · próxima: ${desc(prox)}`,
       barra.diagPag ? `Troca de página: ${JSON.stringify(barra.diagPag)}` : '',
+      barra.diagForm ? `Tela do analista: ${JSON.stringify(barra.diagForm)}` : '',
       `Campo de busca: ${desc(busca)} · linhas de tabela visíveis: ${linhas.length} · componentes: ${vistos.sombras} · quadros: ${vistos.quadros}`,
       `Amostra da lista: ${amostra.map(x => '"' + x + '"').join(' | ') || '—'}`,
       `Mais parecido: ${parecidoNaTela(a.destaque)}`,
@@ -415,7 +431,89 @@
     for (let t = 0; t < 30 && ativo() && !titulo; t++) { await esperaMs(300); titulo = acharTituloPessoa(a.destaque); }
     if (!ativo()) return;
     barra.telaPessoa = true; barra.el = titulo; posicionar(); laco = setInterval(posicionar, 700);
+    if (a.padrao && titulo) { await esperaMs(500); if (!ativo()) return; return mostrarNoPadrao(a); }
     estadoBusca('ok', titulo ? `Aberta a tela de notificações de ${a.destaque}, como está hoje no Onvio. Confira e volte para colocar no padrão.` : `Cliquei no lápis de ${a.destaque}. Confira a tela e volte para colocar no padrão.`);
+  }
+  // ---- A tela do analista já no padrão (0.37.14; Josué, 30/11/2026: "quando eu clicar em ver no portal as configurações devem estar
+  // já configuradas no padrão") ----
+  // Só as 4 seções da correção (nova solicitação, trâmite realizado, trâmite concluído, vínculo de responsável): marca ou desmarca
+  // "Via email"/"Via sistema" e escolhe "Todos os usuários"/"Somente desse usuário" iguais ao padrão. Só na tela: NADA é gravado;
+  // nunca clica em Salvar. Caixa que não dá para ler não é tocada.
+  const CAIXA = 'input[type="checkbox"], [role="checkbox"], [class*="checkbox" i]';
+  function caixaDaLinha(linha) {
+    const els = [...linha.querySelectorAll(CAIXA)];
+    return els.find(e => e.matches('input[type="checkbox"]')) || els.find(e => e.matches('[role="checkbox"]')) || els[0] || null;
+  }
+  function estadoCaixa(el) {
+    if (!el) return null;
+    if (el.matches('input[type="checkbox"]')) return el.checked;
+    const dentro = el.querySelector && el.querySelector('input[type="checkbox"]'); if (dentro) return dentro.checked;
+    const aria = el.getAttribute('aria-checked'); if (aria === 'true' || aria === 'false') return aria === 'true';
+    const cl = typeof el.className === 'string' ? el.className : '';
+    return /(^|[\s-])(checked|is-checked|marcad)/i.test(cl) ? true : null;
+  }
+  function clicarCaixa(el) {
+    if (el.matches('input[type="checkbox"]') && !visivelEl(el)) { const lb = el.closest('label') || (el.id && el.ownerDocument.querySelector(`label[for="${CSS.escape(el.id)}"]`)); if (lb) return clicarNavegacao(lb); }
+    clicarNavegacao(el);
+  }
+  const selecionado = b => {
+    for (const at of ['aria-pressed', 'aria-selected', 'aria-checked']) { const v = b.getAttribute(at); if (v === 'true') return true; if (v === 'false') return false; }
+    const cl = typeof b.className === 'string' ? b.className : '';
+    return /(^|[\s-])(active|selected|ativo|checked)\b/i.test(cl) ? true : null;
+  };
+  function linhasDoFormulario() {
+    const linhas = []; let secao = '';
+    for (const n of textos()) {
+      const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim(); if (!t || t.length > 120) continue;
+      const sec = ver.secaoNotif(t); if (sec !== null) { secao = sec; continue; }
+      const via = ver.viaNotif(t); if (!via || !secao) continue;
+      let linha = n.parentElement;                                     // a linha: sobe até ter a caixa, sem pegar a linha de baixo
+      for (let k = 0; k < 5 && linha; k++, linha = linha.parentElement) {
+        const vias = [...linha.querySelectorAll('*')].filter(e => [...e.childNodes].some(c => c.nodeType === 3 && ver.viaNotif(c.nodeValue || ''))).length + ([...linha.childNodes].some(c => c.nodeType === 3 && ver.viaNotif(c.nodeValue || '')) ? 1 : 0);
+        if (vias > 1) { linha = null; break; }
+        if (caixaDaLinha(linha)) break;
+      }
+      if (!linha || !caixaDaLinha(linha)) { linhas.push({ campo: secao + via, linha: n.parentElement, caixa: null }); continue; }
+      // o par "Todos os usuários / Somente desse usuário" da mesma linha (pode estar um nível acima)
+      let par = linha, todos = null, somente = null;
+      for (let k = 0; k < 3 && par && !(todos && somente); k++, par = par.parentElement) {
+        const bts = [...par.querySelectorAll('button, a, [role="button"], [role="radio"], label, span, div')].filter(b => visivelEl(b) && b.childElementCount <= 2);
+        // o próprio botão (texto exato), nunca o grupo dos dois ("Todos os usuários Somente desse usuário")
+        todos = bts.find(b => /^todos os usu[aá]rios$/i.test(textoEl(b))) || null; somente = bts.find(b => /^somente desse usu[aá]rio$/i.test(textoEl(b))) || null;
+        if (par !== linha && [...par.querySelectorAll(CAIXA)].length > 1) { todos = somente = null; break; }
+      }
+      linhas.push({ campo: secao + via, linha, caixa: caixaDaLinha(linha), todos, somente });
+    }
+    return linhas;
+  }
+  async function mostrarNoPadrao(a) {
+    const p = a.padrao, linhas = linhasDoFormulario().filter(l => l.campo in p);
+    let trocadas = 0, naoLidas = 0;
+    for (const l of linhas) {
+      const tem = estadoCaixa(l.caixa);
+      if (tem === null) { naoLidas++; continue; }
+      let mudou = false;
+      if (tem !== p[l.campo]) { clicarCaixa(l.caixa); await esperaMs(200); mudou = true; }
+      const todosCampo = l.campo + 'AllContacts';
+      if (todosCampo in p && (l.todos || l.somente)) {
+        const b = p[todosCampo] ? l.todos : l.somente;
+        const outro = b === l.todos ? l.somente : l.todos;
+        if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') {
+          const sel = selecionado(b), outroSel = outro ? selecionado(outro) : null;
+          if (sel !== true) { clicarNavegacao(b); await esperaMs(200); if (sel === false || outroSel === true) mudou = true; }
+        }
+      }
+      if (mudou) { trocadas++; marcar(l.linha); }
+    }
+    await esperaMs(300);
+    const errado = linhasDoFormulario().filter(l => l.campo in p && l.caixa && estadoCaixa(l.caixa) !== null && estadoCaixa(l.caixa) !== p[l.campo]).length;
+    barra.diagForm = { linhas: linhas.length, trocadas, naoLidas, errado, pares: linhas.filter(l => l.todos || l.somente).length };
+    posicionar();
+    if (!linhas.length || naoLidas === linhas.length) {
+      estadoBusca('no', `Aberta a tela de ${a.destaque}, mas não consegui preparar as opções no padrão (não li as caixas desta tela). Confira e volte para colocar no padrão. Nada foi gravado.`);
+      return;
+    }
+    estadoBusca('ok', `Na tela já está como vai ficar (o padrão${a.modelo ? ` de ${a.modelo}` : ''}): ${trocadas ? `${trocadas} ${trocadas === 1 ? 'linha trocada' : 'linhas trocadas'}, com contorno laranja` : 'já estava igual'}${errado ? `; ${errado} não aceitou a troca` : ''}. Nada foi gravado: volte e coloque no padrão (a extensão grava e fecha esta tela sem salvar) ou clique em SALVAR aqui no Onvio.`);
   }
   function fecharTelaPessoa() {
     const c = acharItem(t => /^cancelar$/i.test(t.trim()));

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alvoSeguro, comoNavegar, casaTexto, pedidoValeAqui, urlDoOnvio, voltaDaUrl, voltaSegura, VALIDADE_VER_MS, PORTAL_INICIO, ehPortal, ehMenuConfig, ehMenuNotif, ehPagina404, ehCampoBusca, casaNome, partesEmComum, partesDoNome, paginaDe, ehIrAPagina, ehBotaoIr } from '../src/ver-portal.js';
+import { alvoSeguro, comoNavegar, casaTexto, pedidoValeAqui, urlDoOnvio, voltaDaUrl, voltaSegura, VALIDADE_VER_MS, PORTAL_INICIO, ehPortal, ehMenuConfig, ehMenuNotif, ehPagina404, ehCampoBusca, casaNome, partesEmComum, partesDoNome, paginaDe, ehIrAPagina, ehBotaoIr, secaoNotif, viaNotif, padraoSeguro, OPCOES_PADRAO } from '../src/ver-portal.js';
 
 test('"ver no portal": só endereço do Onvio do escritório', () => {
   assert.equal(urlDoOnvio('/staff/#/documents/folders/F3'), 'https://onvio.com.br/staff/#/documents/folders/F3');
@@ -114,4 +114,24 @@ test('"ver no portal" das notificações: a paginação da lista do Onvio', () =
   assert.equal(ehBotaoIr('Ir'), true);
   assert.equal(ehBotaoIr('Ir para página inicial'), false);
   assert.equal(casaNome('Consultoria, Controltax', 'Controltax Consultoria'), 2, 'o Onvio mostra alguns como "Sobrenome, Nome"');
+});
+
+test('"ver no portal" das notificações: a tela do analista e as 12 opções do padrão', () => {
+  assert.equal(secaoNotif('A cada nova Solicitação de Serviço'), 'newTicket');
+  assert.equal(secaoNotif('A cada trâmite realizado em uma Solicitação de Serviço'), 'newTopic');
+  assert.equal(secaoNotif('A cada trâmite concluído em uma Solicitação de Serviço'), 'completedTopic');
+  assert.equal(secaoNotif('A cada vínculo de responsável em uma Solicitação de Serviço'), 'forwardedTopic');
+  assert.equal(secaoNotif('Quando visualizado o documento publicado'), '', 'seção que a correção não toca');
+  assert.equal(secaoNotif('Via email'), null);
+  assert.equal(viaNotif('Via email'), 'Email');
+  assert.equal(viaNotif('Via e-mail'), 'Email');
+  assert.equal(viaNotif('Via sistema'), 'System');
+  assert.equal(viaNotif('Somente desse usuário'), '');
+  const p = Object.fromEntries(OPCOES_PADRAO.map(k => [k, k.endsWith('AllContacts') ? false : true]));
+  assert.deepEqual(Object.keys(padraoSeguro(p)), OPCOES_PADRAO);
+  assert.equal(padraoSeguro({ ...p, newTicketEmail: 'sim' }), null, 'só sim/não');
+  assert.equal(padraoSeguro({ newTicketEmail: true }), null, 'incompleto não serve');
+  assert.equal('outro' in padraoSeguro({ ...p, outro: true }), false);
+  assert.equal(alvoSeguro({ k: 'notificacoes', padrao: p }).padrao.newTicketSystem, true);
+  assert.equal(alvoSeguro({ k: 'pastas', padrao: p }).padrao, null, 'padrão só nas notificações');
 });
