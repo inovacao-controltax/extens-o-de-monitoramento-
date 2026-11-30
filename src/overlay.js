@@ -263,6 +263,7 @@
     const a = barra.alvo;
     if (!a.destaque) return;
     if (document.hidden) return;                       // aba escondida: não varre a tela (a leitura do Onvio roda nesta mesma aba)
+    if (barra.rascunho) return;                        // o rascunho do renomear está em andamento (ou terminou): quem diz o estado é ele
     if (barra.paginando) return;                       // percorrendo as páginas: quem procura (e diz o estado) é a paginação
     if (!barra.el || !barra.el.isConnected) {
       barra.el = acharNaTela(a.destaque, a.k === 'notificacoes', barra.soExato ? 2 : 1);
@@ -554,15 +555,23 @@
     const d = barra.diagRasc = { caixa: false, gerenciar: false, renomear: false, campo: false, itens: [] };
     const falha = txt => { if (!barra) return; barra.preparando = false; laco = setInterval(posicionar, 700); estadoBusca('no', `${txt} Nada foi gravado. Faça o renomear à mão ou volte e corrija pela extensão.`); };
     estadoBusca('', 'Selecionando o arquivo na lista…');
-    const linha = barra.el, cx = [...linha.querySelectorAll(CAIXA)].find(visivelEl) || null;
+    // a caixa de marcar do arquivo fica numa célula ao lado do nome: sobe do nome até o menor ancestral com UMA caixa visível (o cabeçalho
+    // "marcar todos" tem a sua, então um ancestral com várias não é a linha)
+    let cx = null;
+    for (let c = barra.el, k = 0; c && k < 10 && !cx; k++, c = c.parentElement) {
+      const cs = [...c.querySelectorAll(CAIXA)].filter(visivelEl);
+      if (cs.length === 1) cx = cs[0]; else if (cs.length > 1) break;
+    }
     d.caixa = !!cx;
+    if (!cx) return falha('Achei o arquivo, mas não achei a caixa de marcar dele na lista.');
     if (cx && estadoCaixa(cx) !== true) { clicarCaixa(cx); barra.caixaMarcada = cx; await esperaMs(500); }
     if (!ativo()) return;
     estadoBusca('', 'Abrindo Gerenciar…');
     const ger = acharItem(ver.ehMenuGerenciar); d.gerenciar = !!ger;
     if (!ger) return falha('Achei o arquivo, mas não achei o menu Gerenciar.');
+    const antes = new Set(textosCurtos(600));
     clicarNavegacao(ger); await esperaMs(600); if (!ativo()) return;
-    d.itens = textosCurtos(16);
+    d.itens = textosCurtos(600).filter(t => !antes.has(t)).slice(0, 14);      // só o que apareceu ao abrir o Gerenciar
     estadoBusca('', 'Abrindo Renomear…');
     const item = await ateMs(() => acharItem(ver.ehItemRenomear), 3000, ativo); d.renomear = !!item;
     if (!ativo()) return;
