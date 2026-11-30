@@ -40,7 +40,9 @@
     #vp[hidden],#hl[hidden],#cv[hidden]{display:none}
     /* aviso de "carregando" no topo da extensão enquanto ela prepara a tela do Onvio por baixo (Josué, 30/11/2026: "a extensão fica aberta enquanto
        mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
-    #cv{pointer-events:auto;position:fixed;top:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:min(560px,calc(100vw - 32px));background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:8px 8px 8px 14px;box-shadow:0 8px 24px rgba(16,24,32,.35);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+    /* à esquerda, logo depois do título do painel (Josué, 30/11/2026: "chegue ela mais para a esquerda"); em tela mais estreita, embaixo do cabeçalho */
+    #cv{pointer-events:auto;position:fixed;top:14px;left:400px;display:flex;align-items:center;gap:10px;max-width:min(330px,calc(100vw - 32px));background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:8px 8px 8px 14px;box-shadow:0 8px 24px rgba(16,24,32,.35);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
+    @media (max-width:1800px){#cv{top:78px;left:90px}}
     #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #cv .cvs{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
