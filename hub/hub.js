@@ -35,6 +35,7 @@ const I = {
   right: ic('<path d="M9 6l6 6-6 6"/>'),
   info: ic('<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>'),
   x: ic('<path d="M6 6l12 12M18 6L6 18"/>'),
+  shield: ic('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>'),
   eye: ic('<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
 };
 $('themeBtn').innerHTML = I.moon;
@@ -85,7 +86,7 @@ const acaoPasta = r => {
 const acaoNotif = r => r.contato && corpoDoPadrao(nsnap && nsnap.modelo && nsnap.modelo.campos) ? `<button type="button" class="btn btn-sm btn-acao" data-notif-um="${esc(r.contato)}">Colocar no padrão</button>` : '';
 // O que a barra do Onvio mostra para cada linha (só texto e o endereço; a barra confere de novo em src/ver-portal.js).
 const verAlvos = new Map();      // "lista:id" -> pedido, refeito a cada desenho
-const idLinha = (k, r) => k === 'nomenclatura' ? (r.docId || `${r.cnpj}|${r.pasta}|${r.arquivo}`) : k === 'pastas' ? (r.pastaId || `${r.cnpj}|${r.pasta}`) : k === 'notificacoes' ? (r.contato || r.nome) : r.cnpj;
+const idLinha = (k, r) => k === 'permissoes' ? (r.id || r.nome) : k === 'nomenclatura' ? (r.docId || `${r.cnpj}|${r.pasta}|${r.arquivo}`) : k === 'pastas' ? (r.pastaId || `${r.cnpj}|${r.pasta}`) : k === 'notificacoes' ? (r.contato || r.nome) : r.cnpj;
 const empresaCnpj = r => `${r.empresa} · ${formatCnpj(r.cnpj)}`;
 const SEM_URL_PASTA = 'Ainda não tenho o endereço desta pasta no Onvio: rode Coletar do Onvio de novo, ou procure pela empresa e pela pasta acima.';
 const SEM_URL_EMPRESA = 'Ainda não tenho o endereço dos documentos desta empresa no Onvio: rode Coletar do Onvio de novo, ou procure pela empresa acima.';
@@ -221,8 +222,15 @@ const TABS = {
     row: r => r.situacao === 'difere' ? [`<span class="emp">${esc(r.nome)}</span>`, esc(r.motivo), badge('Fora do padrão', 's-warn'), celulaAcoes(acaoNotif(r), botaoVer('notificacoes', r))]
       : [`<span class="emp">${esc(r.nome)}</span>`, 'Aviso de tarefa nova', badge('Desligado', 's-late'), celulaAcoes(botaoVer('notificacoes', r))],
     step: r => [`Notificações fora do padrão · ${r.nome}`, r.motivo || 'Sem aviso de tarefa nova'] },
+  // Josué, 30/11/2026: "nenhum analista ter permissão de anexar documentos não reconhecidos, a extensão tem que monitorar isso também" (é no Gestta)
+  permissoes: { label: 'Anexar não reconhecidos', icon: I.shield, sev: 's-late', title: 'Funcionários que podem anexar documentos não reconhecidos',
+    hint: 'Permissão do Gestta que nenhum analista deve ter', setores: r => String(r.setor || '').split(', ').filter(Boolean),
+    cols: [['Funcionário'], ['Setor', 'col-sec'], ['Papel no Gestta'], ['Situação']],
+    row: r => [`<span class="emp">${esc(r.nome)}</span>`, esc(r.setor || '—'), esc(papelGestta(r.role)), badge('Pode anexar não reconhecidos', 's-late')],
+    step: r => [`Pode anexar documentos não reconhecidos · ${r.nome}`, 'No Gestta, tire a permissão do cadastro deste funcionário'] },
 };
 const KEYS = Object.keys(TABS);
+function papelGestta(role) { const r = String(role || '').toUpperCase(); return /MANAGER/.test(r) ? 'Gestor' : /ADMIN/.test(r) ? 'Administrador' : 'Analista'; }
 
 let correcoes = { rodadas: [] };      // registro das correções feitas no Onvio (nome antigo e novo), para desfazer: monitor-correcoes
 let correcoesPastas = { rodadas: [] };   // pastas enviadas para a lixeira do Onvio: monitor-correcoes-pastas
@@ -230,7 +238,7 @@ let correcoesNotif = { rodadas: [] };    // notificações colocadas no padrão 
 let corrigindo = null;               // { parar } enquanto uma rodada está andando
 let pastasModelo = null;     // { em, codigo, empresa, nomes }: as pastas da empresa modelo (9999), que são o padrão
 let demandaHub = null;      // { em, mapa: { raiz: [setores com demanda] } } puxado do Hub (Hub 436)
-let cfg = null, snap = null, gsnap = null, nsnap = null, nestado = null, ssnap = null, hist = null, snapCompleto = null, snapEst = null, gestado = null, andamento = null, R = { nomenclatura: [], pastas: [], semEnvio: [], notificacoes: [] };
+let cfg = null, snap = null, gsnap = null, nsnap = null, nestado = null, ssnap = null, hist = null, snapCompleto = null, snapEst = null, gestado = null, andamento = null, R = { nomenclatura: [], pastas: [], semEnvio: [], notificacoes: [], permissoes: [] };
 const VELHO_H = 6, LIM = 200;   // linhas por tabela de cada vez (a leitura pode trazer milhares)
 const real = () => snapEst;      // a coleta estável: a terminada ou, enquanto a nova é lida, a última completa (os números não sobem e descem)
 const lendoSemDados = () => !real() && !!andamento && andamento.estado === 'rodando';   // lendo, ainda sem nenhuma empresa: nunca mostrar os números de exemplo
@@ -271,7 +279,7 @@ const state = { lim: {}, view: 'hoje', setor: 'Todos', open: Object.fromEntries(
 const term = () => $('search').value.trim().toLowerCase();
 const data = k => R[k].filter(r => {
   const s = TABS[k].setores(r).filter(Boolean);
-  if (k !== 'notificacoes') {   // a equipe do escritório não tem setor no Onvio: o filtro de setor não vale aqui
+  if (k !== 'notificacoes' && k !== 'permissoes') {   // a equipe do escritório não tem setor no Onvio: o filtro de setor não vale aqui
     if (state.setor !== 'Todos' && s.length && !s.includes(state.setor)) return false;
     if (state.setor !== 'Todos' && !s.length) return false;
   }
@@ -285,6 +293,7 @@ let extrasProntos = false, hubEst = null, solicEst = null;
 const falhouLeitura = e => !!e && ['erro', 'sem_sessao', 'cliente'].includes(e.estado);
 function falta(k) {
   if (!real()) return null;                       // exemplo ou nada lido: o resto da tela já avisa
+  if (k === 'permissoes') return faltaPermissoes();
   if (k !== 'semEnvio' && k !== 'notificacoes') return null;
   if (!extrasProntos) return { txt: 'Carregando…' };
   if (k === 'notificacoes') {
@@ -301,6 +310,18 @@ function falta(k) {
   if (String(cfg.hubCodigo || '').trim() && !demandaHub && !(hubEst && hubEst.ok)) return hubFalhou ? null : { txt: 'Lendo a demanda do Hub…' };
   if (!ssnap || ssnap.escopo !== 'todas-v2') return falhouLeitura(solicEst) ? { txt: `Não deu para ler as Solicitações do Portal${solicEst.msg ? ': ' + solicEst.msg : ''}. Tenta de novo sozinho.`, falhou: true } : { txt: 'Lendo as Solicitações do Portal…' };
   if (real().lendo && !snapCompleto) return { txt: 'Lendo as empresas do Onvio…' };
+  return null;
+}
+// A permissão vem da leitura do Gestta (aba do Gestta aberta, com administrador ou gestor logado). Sem ela, o bloco diz o que falta, nunca "0".
+function faltaPermissoes() {
+  const e = gestado, rodando = e && e.estado === 'rodando';
+  if (!gsnap || !('permissoesVistas' in gsnap)) {
+    if (rodando) return { txt: e.msg || 'Lendo os funcionários do Gestta…' };
+    if (e && e.estado === 'sem_acesso') return { txt: 'O seu usuário do Gestta não vê o cadastro dos funcionários: entre no Gestta com um administrador.', falhou: true };
+    if (e && (e.estado === 'erro' || e.estado === 'sem_sessao')) return { txt: `Não deu para ler o Gestta${e.msg ? ': ' + e.msg : ''}. Tenta de novo sozinho.`, falhou: true };
+    return gsnap ? { txt: 'Lendo as permissões no Gestta…' } : { txt: 'Abra o Gestta (app.gestta.com.br) logado: a leitura das permissões é automática.', falhou: true };
+  }
+  if (!gsnap.permissao) return { txt: 'Não identifiquei a permissão no Gestta: escolha em Coleta do Onvio › Gestta.', falhou: true };
   return null;
 }
 const contaveis = () => KEYS.filter(k => !falta(k));
@@ -347,6 +368,9 @@ function tableHtml(k) {
     return `<div class="empty"><b>Ninguém está sem aviso de nova solicitação.</b><p>${conf} funcionário(s) têm configuração salva e todos recebem o aviso (e-mail ou sistema). Outros ${padrao} nunca tiveram a configuração alterada (no Onvio aparecem desmarcados) e não estão sendo contados: marque a opção em Coleta para listá-los.</p></div>`;
   }
   if (!rows.length && real() && k === 'semEnvio' && cfg.trained.length && !term() && state.setor === 'Todos') return emDiaHtml();
+  if (k === 'permissoes' && falta(k)) { const f = falta(k); return `<div class="empty"><b>${f.falhou ? 'Permissões ainda não lidas.' : 'Lendo o Gestta…'}</b><p>${esc(f.txt)}</p></div>`; }
+  if (k === 'permissoes' && !rows.length && gsnap) { const n = (gsnap.users || []).filter(u => !u.admin && u.anexaNaoReconhecido === false).length;
+    return `<div class="empty"><b>Nenhum analista pode anexar documentos não reconhecidos.</b><p>${n} funcionário(s) conferidos no Gestta em ${esc(new Date(gsnap.coletadoEm).toLocaleString('pt-BR'))} (permissão <span class="num">${esc(gsnap.permissao)}</span>). Administradores não entram: têm tudo pelo papel.</p></div>`; }
   if (!rows.length && real() && k === 'semEnvio' && !cfg.trained.length) return `<div class="empty"><b>Lista de treinados vazia.</b><p>Sem a lista, o monitor não sabe quais empresas acompanhar. ${cfg.hubCodigo ? 'Puxe do Control Hub (precisa do Hub aberto numa aba do claude.ai) ou cadastre em Configurações.' : 'Cole o código de pareamento do Hub em Configurações para puxar sozinho, ou cadastre a lista à mão.'}</p><div class="row" style="display:flex;gap:8px;justify-content:center;margin-top:10px">${cfg.hubCodigo ? '<button type="button" class="btn btn-primary" data-puxar>Puxar do Hub agora</button>' : ''}<button type="button" class="btn" data-go="config">Abrir Configurações</button></div></div>`;
   if (!rows.length) return `<div class="empty"><b>${term() || state.setor !== 'Todos' ? 'Nada neste filtro.' : 'Nenhuma pendência neste monitor.'}</b><p>${term() || state.setor !== 'Todos' ? 'Ajuste a busca ou o setor.' : 'Tudo em dia na última coleta.'}</p>${term() || state.setor !== 'Todos' ? '<button class="btn btn-sm" data-clear type="button">Limpar filtros</button>' : ''}</div>`;
   return `<div class="tbl-wrap"><table><thead><tr>${t.cols.map(([n, c = '']) => `<th class="${c}">${n}</th>`).join('')}</tr></thead><tbody>${
@@ -684,7 +708,7 @@ function hojeHtml() {
   if (semLeitura) return `<div class="card"><div class="empty"><b>${lendoSemDados() ? 'Lendo o Onvio…' : 'Nada foi lido ainda'}</b><p>${lendoSemDados() ? 'Os resultados aparecem aqui assim que as primeiras empresas forem lidas.' : 'A leitura do Onvio não trouxe nenhuma empresa. Veja o andamento em Coleta do Onvio.'}</p></div></div>`;
   // Uma linha de resumo, um número por monitor (clicar abre o monitor) e, embaixo, o que fazer e o que mudou. As tabelas ficam em cada monitor.
   const origem = real() ? (real().lendo ? 'lendo ao vivo' : 'coleta do Onvio') : 'dados de exemplo';
-  const SUB = { nomenclatura: 'arquivos de cliente com nome fora do padrão', pastas: 'pastas fora da estrutura', semEnvio: 'clientes treinados sem usar o portal', notificacoes: 'funcionários fora do padrão' };
+  const SUB = { nomenclatura: 'arquivos de cliente com nome fora do padrão', pastas: 'pastas fora da estrutura', semEnvio: 'clientes treinados sem usar o portal', notificacoes: 'funcionários fora do padrão', permissoes: 'funcionários com a permissão no Gestta' };
   const corrigiveis = k => {
     try {
       if (k === 'nomenclatura') { const { re } = compilePattern(cfg.filePattern); return re ? planoDeCorrecao(data(k), re, []).prontas.length : 0; }

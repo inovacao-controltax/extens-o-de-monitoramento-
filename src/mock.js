@@ -33,7 +33,7 @@ export const SAMPLE = {
   ] },
   users: [
     { nome: 'Maria Souza', setor: 'Pessoal', email: 'maria@exemplo.com', notificaTarefa: false, tarefasAtivas: 12 },
-    { nome: 'Carlos Lima', setor: 'Fiscal', email: 'carlos@exemplo.com', notificaTarefa: false, tarefasAtivas: 7 },
+    { nome: 'Carlos Lima', setor: 'Fiscal', email: 'carlos@exemplo.com', notificaTarefa: false, tarefasAtivas: 7, anexaNaoReconhecido: true, role: 'ROLE_USER' },
     { nome: 'João Alves', setor: 'Contábil', email: 'joao@exemplo.com', notificaTarefa: true, tarefasAtivas: 8 },
     { nome: 'Ana Reis', setor: 'Contábil', email: 'ana@exemplo.com', notificaTarefa: false, tarefasAtivas: 0 },
   ],
