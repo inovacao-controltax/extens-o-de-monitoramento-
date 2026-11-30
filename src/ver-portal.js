@@ -90,7 +90,8 @@ export function alvoSeguro(a) {
     .map(l => (Array.isArray(l) ? [txt(l[0], 40), txt(l[1], 240)] : null)).filter(l => l && l[0] && l[1]);
   return { k: a.k, id: txt(a.id, 200), titulo: txt(a.titulo, 80), url: urlDoOnvio(a.url), linhas, mudanca: txt(a.mudanca, 240),
     destaque: txt(a.destaque, 200), acao: txt(a.acao, 40), semUrl: txt(a.semUrl, 240), copiado: a.copiado === true, roteiro: a.roteiro === 'notif' ? 'notif' : '',
-    padrao: a.k === 'notificacoes' ? padraoSeguro(a.padrao) : null, modelo: txt(a.modelo, 80) };
+    padrao: a.k === 'notificacoes' ? padraoSeguro(a.padrao) : null, modelo: txt(a.modelo, 80),
+    rascunho: a.k === 'nomenclatura' && a.rascunho && txt(a.rascunho.novo, 200) ? { atual: txt(a.rascunho.atual, 200), novo: txt(a.rascunho.novo, 200) } : null };
 }
 
 /** Como levar a página do Onvio ao endereço: 'ficar' (já está ou não há endereço), 'hash' (mesma página, sem recarregar) ou 'abrir'. */
@@ -131,4 +132,17 @@ export function voltaDaUrl(search) {
 }
 export function voltaSegura(m) {
   return m && TIPOS_VER.includes(m.k) ? { k: m.k, id: txt(m.id, 200), corrigir: m.corrigir === true } : null;
+}
+
+// ---- Rascunho do renomear (0.39.0; Josué, 30/11/2026: "corrigir e ver rascunho… a tela do Onvio com as modificações feitas, sem ter enviado") ----
+/** O item do menu de renomear (Gerenciar › Renomear / Editar nome). */
+export const ehMenuGerenciar = t => /^gerenciar$/.test(semAcento(t).replace(/[^a-z]/g, ''));
+export const ehItemRenomear = t => { const v = semAcento(t).replace(/\s+/g, ' ').trim(); return v.length <= 40 && /^(renomear|editar nome|alterar nome|renomear (arquivo|documento))$/.test(v); };
+export const ehCancelar = t => /^cancelar$/.test(semAcento(t).trim());
+/** O nome que o campo do Onvio espera: se ele mostra o nome sem a extensão, o nome novo também vai sem. */
+export function nomeParaCampo(valorDoCampo, atual, novo) {
+  const ext = n => { const m = /\.[a-z0-9]{1,5}$/i.exec(String(n || '')); return m ? m[0] : ''; };
+  const v = String(valorDoCampo || '').trim(), e = ext(atual);
+  if (e && v && normalizar(v) === normalizar(String(atual).slice(0, -e.length))) return String(novo).replace(new RegExp(e.replace('.', '\\.') + '$', 'i'), '');
+  return String(novo);
 }
