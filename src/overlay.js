@@ -43,6 +43,10 @@
     /* à esquerda, logo depois do título do painel (Josué, 30/11/2026: "chegue ela mais para a esquerda"); em tela mais estreita, embaixo do cabeçalho */
     #cv{pointer-events:auto;position:fixed;top:14px;left:400px;display:flex;align-items:center;gap:10px;max-width:min(330px,calc(100vw - 32px));background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:8px 8px 8px 14px;box-shadow:0 8px 24px rgba(16,24,32,.35);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
     @media (max-width:1800px){#cv{top:78px;left:90px}}
+    /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema) */
+    #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 8px 24px rgba(16,24,32,.18)}
+    #cv[data-t="light"] .cvs{border-color:rgba(60,101,155,.25);border-top-color:#3C659B}
+    #cv[data-t="light"] button{border-color:#C9D3DC;color:#101820} #cv[data-t="light"] button:hover{background:#F5F8FA}
     #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #cv .cvs{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
@@ -177,6 +181,12 @@
   // mas sem ter enviado"): enquanto a camada prepara o rascunho (recarrega, vai ao item, abre o renomear ou a tela do analista, já no padrão),
   // esta tela cobre o Onvio e mostra o passo; sai quando está pronto, quando algo falha (aí o quadro diz o quê), em 75 s ou pelo botão.
   let tCobertura = null, cobrindoCamada = false;
+  const aplicarTema = t => { cv.dataset.t = t === 'light' || t === 'dark' ? t : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); };
+  aplicarTema(null);
+  try {
+    chrome.storage.local.get('monitor-tema').then(r => aplicarTema(r && r['monitor-tema'])).catch(() => {});
+    chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch['monitor-tema']) aplicarTema(ch['monitor-tema'].newValue); });
+  } catch (e) { /* sem storage */ }
   // a camada (o painel) fica aberta por cima durante a preparação; reabre sozinha se a página recarregar (sem apagar a barra)
   function garantirCamada() {
     if (!vivo()) return;
