@@ -236,7 +236,8 @@
     posicionar();
     if (barra.paginando && !barra.el) return;          // percorrendo as páginas da lista: o estado é dela
     if (barra.el && a.k === 'notificacoes' && barra.nota === 1) estadoBusca('no', `Não achei exatamente ${a.destaque}. Em destaque o mais parecido: "${textoEl(barra.el).slice(0, 60)}". Confira antes de corrigir.`);
-    else if (barra.el) estadoBusca('ok', barra.pagina ? `Em destaque na página ${barra.pagina} da lista (contorno azul).` : 'Em destaque na tela (contorno azul).');
+    else if (barra.el && a.k === 'notificacoes' && a.roteiro === 'notif' && !barra.abriu) { barra.abriu = true; abrirTelaDaPessoa(); }
+    else if (barra.el && !barra.telaPessoa) estadoBusca('ok', barra.pagina ? `Em destaque na página ${barra.pagina} da lista (contorno azul).` : 'Em destaque na tela (contorno azul).');
     else if (Date.now() - barra.t0 > 20000) {
       // desistiu: para de varrer a tela (varrer sem parar deixava a leitura do Onvio lenta) e diz o que viu
       if (laco) { clearInterval(laco); laco = null; }
@@ -311,6 +312,7 @@
       if (!e.isTrusted) return;          // só o clique de verdade da pessoa
       const acao = x.dataset.a, a = barra && barra.alvo; if (!a) return;
       if (acao === 'ficar') return esconderBarra();
+      if (barra.telaPessoa) fecharTelaPessoa();          // "Cancelar" na tela do analista (nunca "Salvar")
       abrir({ k: a.k, id: a.id, corrigir: acao === 'corrigir' });
     }));
     setTimeout(() => { const p = vp.querySelector('button.p') || vp.querySelector('[data-a="voltar"]'); try { p && p.focus({ preventScroll: true }); } catch (e) { /* sem foco */ } }, 50);
@@ -365,6 +367,60 @@
     campo.dispatchEvent(new v.Event('change', { bubbles: true }));
   }
   const esperaMs = ms => new Promise(r => setTimeout(r, ms));
+  // ---- A tela de notificações do analista (0.37.13; Josué, 30/11/2026: "antes de enviar ter a opção de ver no portal, no qual já abria a
+  // tela do analista mostrando as configurações de notificações") ----
+  // Achado o analista exato na lista, a camada clica no LÁPIS (editar) da linha dele: abre "Notificações para {nome}", como está hoje.
+  // Só esse clique de navegação; NUNCA "Salvar". Na volta para a extensão, clica em "Cancelar" nessa tela, para um "Salvar" depois não
+  // gravar por cima da correção os valores antigos que a tela mostrava.
+  function acharLapis(el) {
+    // dica de "editar" no próprio clicável ou num ícone dentro dele (classe, nome, título; também o <use> de um svg)
+    const dicaDe = x => [x.getAttribute('aria-label'), x.title, x.getAttribute('alt'), x.getAttribute('data-icon'), x.getAttribute('href') && !/^https?:/i.test(x.getAttribute('href')) ? x.getAttribute('href') : '',
+      typeof x.className === 'string' ? x.className : (x.className && x.className.baseVal) || ''].filter(Boolean).join(' ');
+    const ehEditar = x => /editar|edit|pencil|pen\b|l[aá]pis|caneta/i.test([x, ...x.querySelectorAll('i, span, svg, use, img')].map(dicaDe).join(' '));
+    const soIcone = x => !/[\p{L}\p{N}]/u.test(textoEl(x));            // sem letra nem número: um ícone (✎, svg, <i>)
+    let c = el;
+    for (let k = 0; k < 6 && c; k++, c = c.parentElement) {
+      if (c.getBoundingClientRect().height > 140) break;            // além da linha do analista
+      const clicaveis = [...c.querySelectorAll('button, a, [role="button"]')].filter(visivelEl);
+      const pelaDica = clicaveis.find(ehEditar);
+      if (pelaDica) return pelaDica;
+      const icones = [...c.querySelectorAll('i, span, svg, img')].filter(x => visivelEl(x) && /editar|edit|pencil|pen\b|l[aá]pis|caneta/i.test(dicaDe(x)));
+      if (icones.length) return icones[0].closest('button, a, [role="button"], [tabindex]') || icones[0];
+      const icone = clicaveis.filter(soIcone);                       // o único botão de ícone da linha (coluna Ações)
+      if (icone.length === 1 && c !== el) return icone[0];
+    }
+    return null;
+  }
+  function acharTituloPessoa(nome) {
+    const partes = ver.partesDoNome(nome).length;
+    for (const n of textos()) {
+      if (!/notifica/i.test(n.nodeValue || '')) continue;
+      let el = n.parentElement;
+      for (let k = 0; k < 3 && el; k++, el = el.parentElement) {
+        const t = textoEl(el); if (t.length > 120) break;
+        if (ver.partesEmComum(t, nome) >= partes && visivelEl(el)) return el;
+      }
+    }
+    return null;
+  }
+  async function abrirTelaDaPessoa() {
+    const a = barra.alvo, gen = barra.gen, ativo = () => !!barra && barra.alvo === a && barra.gen === gen;
+    if (laco) { clearInterval(laco); laco = null; }
+    const lapis = acharLapis(barra.el);
+    if (!lapis) { laco = setInterval(posicionar, 700); return estadoBusca('ok', `Em destaque${barra.pagina ? ` na página ${barra.pagina}` : ''}. Não achei o lápis de editar: clique nele para ver as notificações de ${a.destaque}.`); }
+    estadoBusca('', `Achei ${a.destaque}${barra.pagina ? ` na página ${barra.pagina}` : ''}. Abrindo a tela de notificações…`);
+    await esperaMs(700); if (!ativo()) return;
+    clicarNavegacao(lapis);
+    let titulo = null;
+    for (let t = 0; t < 30 && ativo() && !titulo; t++) { await esperaMs(300); titulo = acharTituloPessoa(a.destaque); }
+    if (!ativo()) return;
+    barra.telaPessoa = true; barra.el = titulo; posicionar(); laco = setInterval(posicionar, 700);
+    estadoBusca('ok', titulo ? `Aberta a tela de notificações de ${a.destaque}, como está hoje no Onvio. Confira e volte para colocar no padrão.` : `Cliquei no lápis de ${a.destaque}. Confira a tela e volte para colocar no padrão.`);
+  }
+  function fecharTelaPessoa() {
+    const c = acharItem(t => /^cancelar$/i.test(t.trim()));
+    if (c && !/salvar/i.test(textoEl(c))) clicarNavegacao(c);
+  }
   // Paginação das grades do Onvio ("Página 1 de 20", "Ir a página" e o botão "Ir"): lida pelo texto; trocar de página é só navegação.
   function lerPaginacao() {
     for (const el of elementos()) {

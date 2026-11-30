@@ -8,18 +8,19 @@ const fmtDate = iso => iso ? new Date(iso + 'T00:00').toLocaleDateString('pt-BR'
 const secClass = s => ({ 'Pessoal': 'sec-pessoal', 'Contábil': 'sec-contabil', 'Fiscal': 'sec-fiscal', 'Financeiro': 'sec-financeiro' }[s] || 'sec-outro');
 
 // Modal de confirmação (nada de confirm() nativo, ver DESIGN.md)
-export function confirmModal({ title, text, ok = 'Confirmar', danger = false }) {
+// extra: um terceiro botão (ex.: "Ver no portal" antes de corrigir); clicado, a janela fecha e devolve 'extra' (quem não passa extra recebe só true/false)
+export function confirmModal({ title, text, ok = 'Confirmar', danger = false, extra = '' }) {
   return new Promise(resolve => {
     const ov = document.getElementById('overlay');
     ov.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt"><h2 id="mt">${esc(title)}</h2><p style="white-space:pre-line">${esc(text)}</p>
-      <div class="actions"><button class="btn" data-r="0" type="button">Cancelar</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-r="1" type="button">${esc(ok)}</button></div></div>`;
+      <div class="actions">${extra ? `<button class="btn" data-r="x" type="button" style="margin-right:auto">${esc(extra)}</button>` : ''}<button class="btn" data-r="0" type="button">Cancelar</button><button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" data-r="1" type="button">${esc(ok)}</button></div></div>`;
     ov.classList.add('open');
     const prev = document.activeElement;
     const done = v => { ov.classList.remove('open'); document.removeEventListener('keydown', key); prev?.focus?.(); resolve(v); };
     const key = e => { if (e.key === 'Escape') done(false); };
     document.addEventListener('keydown', key);
     ov.onclick = e => { if (e.target === ov) done(false); };
-    ov.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => done(b.dataset.r === '1')));
+    ov.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => done(b.dataset.r === 'x' ? 'extra' : b.dataset.r === '1')));
     ov.querySelector('[data-r="1"]').focus();
   });
 }

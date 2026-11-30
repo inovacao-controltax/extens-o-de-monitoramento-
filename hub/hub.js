@@ -576,7 +576,10 @@ async function corrigirNotifAgora(botao, soContato = null) {
   const todas = data('notificacoes').filter(r => r.situacao === 'difere' && (!soContato || r.contato === soContato)); if (!todas.length) return;
   const primeira = !soContato && primeiraNotif(), itens = primeira ? todas.slice(0, 1) : todas.slice(0, MAX_RODADA);
   const amostra = itens.slice(0, 8).map(i => `${i.nome}\nDiferente: ${i.motivo}`).join('\n\n');
-  const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.` });
+  // um funcionário só: "Ver no portal" na própria confirmação (Josué, 30/11/2026: "antes de enviar ter a opção de ver no portal, no qual já
+  // abria a tela do analista mostrando as configurações de notificações"); a volta pelo quadro do Onvio reabre esta confirmação
+  const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver no portal' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
+  if (okc === 'extra') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); return verNoPortal(ch); }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
