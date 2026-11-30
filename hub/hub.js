@@ -899,6 +899,22 @@ if (camada) {
   const fechar = () => parent.postMessage({ tipo: 'controlmon-fechar' }, '*');
   const batida = () => { try { parent.postMessage({ tipo: 'controlmon-vivo' }, '*'); } catch (e) { /* sem pai */ } };   // avisa a camada de que o painel está vivo (ela mostra uma saída se parar)
   batida(); setInterval(batida, 3000);
+  // onde termina o título e onde começam os setores: a camada centra o aviso de carregando nesse vão (Josué, 30/11/2026: "deixe ele no meio entre o nome e os setores")
+  let cabPend = false, cabUlt = '';
+  const postarCab = () => {
+    cabPend = false;
+    try {
+      const r = id => { const e = $(id); return e && !e.hidden ? e.getBoundingClientRect() : null; };
+      const t = r('title'), sb = r('sub'), sg = r('seg');
+      if (!t || !sg || !sg.width) return;
+      const fim = Math.round(Math.max(t.right, sb && sb.width ? sb.right : 0)), seg = Math.round(sg.left), msg = `${fim}|${seg}`;
+      if (msg === cabUlt) return; cabUlt = msg;
+      parent.postMessage({ tipo: 'controlmon-cabecalho', fim, seg }, '*');
+    } catch (e) { /* sem pai */ }
+  };
+  const agendarCab = () => { if (!cabPend) { cabPend = true; requestAnimationFrame(postarCab); } };
+  try { new ResizeObserver(agendarCab).observe(document.body); const mo = new MutationObserver(agendarCab); for (const id of ['title', 'sub', 'seg']) mo.observe($(id), { childList: true, characterData: true, subtree: true, attributes: true }); } catch (e) { /* sem observadores */ }
+  agendarCab(); setTimeout(agendarCab, 600);
   $('fechar').addEventListener('click', fechar);
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('overlay').classList.contains('open')) fechar(); });
   // "Voltar à extensão" da barra do Onvio: só da página do Onvio que contém este quadro

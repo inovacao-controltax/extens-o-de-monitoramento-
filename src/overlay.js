@@ -42,7 +42,7 @@
        mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
     /* colado nos setores, à esquerda deles (Josué, 30/11/2026: "ainda está tampando, chegue ele mais pra perto dos setores"): os setores ficam a ~1070 px do lado direito da tela, então o aviso termina 1080 px da direita, longe do título e do subtítulo; em tela de até
        1800 px desce para baixo do cabeçalho, à esquerda, para não cobrir os setores */
-    #cv{pointer-events:auto;position:fixed;top:20px;right:1080px;display:flex;align-items:center;gap:8px;max-width:230px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
+    #cv{pointer-events:auto;position:fixed;top:20px;right:1080px;display:flex;align-items:center;gap:8px;max-width:200px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
     @media (max-width:1800px){#cv{top:78px;left:90px;right:auto}}
     /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema); as regras ficam DEPOIS das de #cv e valem mais (atributo) */
     #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 4px 14px rgba(16,24,32,.18)}
@@ -159,6 +159,7 @@
   window.addEventListener('message', e => {
     if (!(frame && e.source === frame.contentWindow && e.origin === ORIGEM && e.data)) return;
     if (e.data.tipo === 'controlmon-fechar') fechar();
+    if (e.data.tipo === 'controlmon-cabecalho') { const fim = +e.data.fim, seg = +e.data.seg; if (isFinite(fim) && isFinite(seg) && fim >= 0 && seg > fim) { cabecalho = { fim, seg }; posicionarAviso(); } }
     if (e.data.tipo === 'controlmon-ver' && !NO_GESTTA) verNoPortal(e.data.alvo);
     if (e.data.tipo === 'controlmon-vivo') { ultimoBatimento = Date.now(); if (!av.hidden && vivo()) av.hidden = true; }
   });
@@ -182,6 +183,15 @@
   // mas sem ter enviado"): enquanto a camada prepara o rascunho (recarrega, vai ao item, abre o renomear ou a tela do analista, já no padrão),
   // esta tela cobre o Onvio e mostra o passo; sai quando está pronto, quando algo falha (aí o quadro diz o quê), em 75 s ou pelo botão.
   let tCobertura = null, cobrindoCamada = false;
+  // o aviso de carregando no MEIO do vão entre o título do painel e os setores (o painel diz onde um termina e o outro começa); sem folga
+  // suficiente ou sem a medida, fica no lugar do CSS (ao lado dos setores, ou embaixo do cabeçalho em tela estreita)
+  let cabecalho = null;
+  function posicionarAviso() {
+    if (!cabecalho) return;
+    const w = cv.offsetWidth || 200, vao = cabecalho.seg - cabecalho.fim;
+    if (vao >= w + 24) { cv.style.top = '20px'; cv.style.right = 'auto'; cv.style.left = Math.round(cabecalho.fim + (vao - w) / 2) + 'px'; }
+    else { cv.style.top = '78px'; cv.style.right = 'auto'; cv.style.left = '90px'; }
+  }
   const aplicarTema = t => { cv.dataset.t = t === 'light' || t === 'dark' ? t : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); };
   aplicarTema(null);
   try {
@@ -195,7 +205,7 @@
     v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
   }
   function mostrarCobertura(texto, camada = false) {
-    cv.hidden = false; cvt.textContent = texto || '';
+    cv.hidden = false; cvt.textContent = texto || ''; posicionarAviso();
     if (camada) { cobrindoCamada = true; garantirCamada(); } else b.hidden = true;
     clearTimeout(tCobertura); tCobertura = setTimeout(liberarCobertura, 75000);
   }
@@ -209,7 +219,7 @@
   root.getElementById('cvb').addEventListener('click', e => { if (e.isTrusted) liberarCobertura(); });
   function estadoBusca(cls, texto) {
     if (cls === 'no' || (cls === 'ok' && !(barra && barra.preparando))) liberarCobertura();
-    else if (!cv.hidden) cvt.textContent = texto;
+    else if (!cv.hidden) { cvt.textContent = texto; posicionarAviso(); }
     if (cls === 'ok' || cls === 'no') consumirPedido();
     if (cls === 'no') setTimeout(() => mostrarDiagnostico(), 0);      // não achou: oferece copiar o que viu
     const st = vp.querySelector('.st'); if (!st) return;
