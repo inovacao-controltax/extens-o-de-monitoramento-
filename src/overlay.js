@@ -577,8 +577,35 @@
     estadoBusca('', 'Selecionando o arquivo na lista…');
     // a lista do Gestão se reordena depois de carregar, reaproveitando as linhas: espera o arquivo ficar no mesmo lugar (a mesma linha em
     // leituras seguidas), marca a caixa dele e CONFERE que a linha marcada ainda é a do arquivo; se a lista mexeu, desmarca e tenta de novo
-    const linhaDaCaixa = el => { for (let c = el, k = 0; c && k < 10; k++, c = c.parentElement) { let cs = [...c.querySelectorAll('input[type="checkbox"]')]; if (!cs.length) cs = [...c.querySelectorAll('[role="checkbox"]')].filter(visivelEl); if (cs.length === 1) return { cx: cs[0], linha: c }; if (cs.length > 1) return null; } return null; };
-    let cx = null, escolhido = false;
+    // A caixa de marcar do arquivo, achada pela POSIÇÃO e não pela estrutura (a tela real usa componentes que escondem o conteúdo e uma
+    // caixa desenhada): o quadradinho à esquerda do nome, na mesma faixa de altura, em qualquer componente. O mais perto do nome ganha;
+    // a do cabeçalho "marcar todos" fica em outra altura.
+    const SEL_CAIXA = 'input[type="checkbox"], [role="checkbox"], [class*="check" i], [type="checkbox"]';
+    const caixaPorPosicao = nome => {
+      const rn = retangulo(nome), cy = rn.top + rn.height / 2; let melhor = null;
+      for (const e of elementos()) {
+        if (!e.matches || !e.matches(SEL_CAIXA)) continue;
+        let r = retangulo(e); if ((!r.width || !r.height) && e.parentElement) r = retangulo(e.parentElement);       // campo escondido: vale o desenho dele
+        if (r.width < 8 || r.height < 8 || r.width > 34 || r.height > 34) continue;
+        const ec = r.top + r.height / 2;
+        if (Math.abs(ec - cy) > Math.max(10, rn.height * 0.8) || r.right > rn.left + 4) continue;
+        const dist = rn.left - r.right;
+        if (!melhor || dist < melhor.dist) melhor = { el: e, dist };
+      }
+      return melhor;
+    };
+    // marcado ou não: o campo (input) dentro dele, o aria-checked ou uma classe de "marcado" nele ou no contêiner; null se não dá para saber
+    const estadoGeral = el => {
+      const dentro = el.matches('input[type="checkbox"]') ? el : [...(el.querySelectorAll ? el.querySelectorAll('input[type="checkbox"]') : [])][0] || (el.parentElement && el.parentElement.querySelector('input[type="checkbox"]'));
+      if (dentro) return dentro.checked;
+      for (let c = el, k = 0; c && k < 3; k++, c = c.parentElement) {
+        for (const x of [c, ...(c.querySelectorAll ? [...c.querySelectorAll('[aria-checked]')].slice(0, 2) : [])]) { const v = x.getAttribute && x.getAttribute('aria-checked'); if (v === 'true' || v === 'false') return v === 'true'; }
+        const cl = typeof c.className === 'string' ? c.className : '';
+        if (/(^|[\s_-])(checked|is-checked|marcad[oa]|highlight|active|selected)([\s_-]|$)/i.test(cl)) return true;
+      }
+      return null;
+    };
+    let cx = null, escolhido = false, pecaQueMarcou = null;
     for (let tentativa = 0; tentativa < 3 && !escolhido && ativo(); tentativa++) {
       let antesEl = null, antesTopo = null, estavel = 0, el = null;
       for (let t = 0; t < 30 && ativo() && estavel < 4; t++) {                 // 4 leituras seguidas iguais (1,6 s) = a lista assentou
@@ -589,26 +616,22 @@
       if (!ativo()) return;
       if (!el || !el.isConnected) return falha('Não consegui fixar a linha do arquivo na lista (ela continuou mudando).');
       barra.el = el; posicionar();
-      const ach = linhaDaCaixa(el); d.caixa = !!ach;
+      const ach = caixaPorPosicao(el); d.caixa = !!ach;
       if (!ach) return falha('Achei o arquivo, mas não achei a caixa de marcar dele na lista.');
-      cx = ach.cx;
-      if (estadoCaixa(cx) !== true) {
-        clicarCaixa(cx); await esperaMs(400);
-        // o campo pode estar escondido com um desenho por cima: tenta o rótulo, o contêiner e cada peça visível dentro dele, até marcar
-        const pai = cx.closest('label') || cx.parentElement;
-        const pecas = pai ? [pai, ...[...pai.querySelectorAll('*')].filter(e => e !== cx && visivelEl(e))] : [];
-        for (const peca of pecas) { if (estadoCaixa(cx) === true || !ativo()) break; clicarNavegacao(peca); await esperaMs(350); }
-        if (estadoCaixa(cx) !== true) return falha('Cliquei na caixa do arquivo, mas ela não ficou marcada.');
+      cx = ach.el;
+      pecaQueMarcou = null;
+      if (estadoGeral(cx) !== true) {
+        // o campo pode estar escondido com um desenho por cima: tenta a caixa, o desenho/contêiner e cada peça visível dentro dele, até marcar
+        const pai = cx.closest('label') || cx.parentElement || cx;
+        const pecas = [...new Set([cx, pai, ...[...pai.querySelectorAll('*')].filter(e => e !== cx && visivelEl(e))])];
+        for (const peca of pecas) { if (!ativo()) return; if (peca === cx && cx.matches('input[type="checkbox"]') && !visivelEl(cx)) continue; clicarNavegacao(peca); await esperaMs(400); const st = estadoGeral(cx); if (st === true || st === null) { pecaQueMarcou = peca; break; } }
+        if (estadoGeral(cx) === false) return falha('Cliquei na caixa do arquivo, mas ela não ficou marcada.');
       }
       await esperaMs(500); if (!ativo()) return;
-      // a linha marcada ainda é a do arquivo?
-      // (sobe da caixa até o menor ancestral que tem o nome do arquivo; se ele tem mais de uma caixa, a caixa marcada não é da linha dele)
-      let certa = false;
-      for (let c = cx, k = 0; c && k < 10; k++, c = c.parentElement) {
-        if (ver.normalizar(textoEl(c)).includes(ver.normalizar(a.destaque))) { certa = c.querySelectorAll('input[type="checkbox"]').length === 1; break; }
-      }
-      if (certa) { escolhido = true; barra.caixaMarcada = cx; }
-      else { clicarCaixa(cx); await esperaMs(400); }                           // a lista mexeu: desmarca e tenta de novo
+      // a linha marcada ainda é a do arquivo? (a caixa mais perto do nome AGORA é a que marcamos)
+      const agora = acharNaTela(a.destaque, false), ainda = agora && caixaPorPosicao(agora);
+      if (ainda && ainda.el === cx) { escolhido = true; barra.caixaMarcada = cx; const peca = pecaQueMarcou; barra.desmarcarCaixa = () => { if (peca && cx.isConnected && estadoGeral(cx) !== false) clicarNavegacao(peca); }; }       // só desmarca o que a extensão marcou, pela mesma peça
+      else { if (pecaQueMarcou) clicarNavegacao(pecaQueMarcou); await esperaMs(400); }       // a lista mexeu: desmarca e tenta de novo
     }
     if (!escolhido) return falha('A lista do Onvio continuou mudando e não consegui marcar o arquivo certo.');
     if (!ativo()) return;
@@ -638,7 +661,8 @@
   // Voltar: cancela o renomear do Onvio (nunca confirma) e desmarca o arquivo que a camada marcou
   function fecharRascunho() {
     const c = acharItem(ver.ehCancelar); if (c) clicarNavegacao(c);
-    if (barra && barra.caixaMarcada && barra.caixaMarcada.isConnected && estadoCaixa(barra.caixaMarcada) === true) setTimeout(() => { try { clicarCaixa(barra.caixaMarcada); } catch (e) { /* tela mudou */ } }, 600);
+    const desmarcar = barra && barra.desmarcarCaixa;       // guarda já: a barra some quando a extensão volta
+    if (desmarcar) setTimeout(() => { try { desmarcar(); } catch (e) { /* tela mudou */ } }, 600);
   }
   function fecharTelaPessoa() {
     const c = acharItem(t => /^cancelar$/i.test(t.trim()));
