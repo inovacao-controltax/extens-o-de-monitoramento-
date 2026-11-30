@@ -301,3 +301,9 @@ td .sector,td .badge,td .btn{white-space:nowrap;overflow-wrap:normal;}
 tr.linha-foco td{animation:linhaFoco 2.6s ease-out;}
 @keyframes linhaFoco{0%,45%{background:var(--blue-pale);}100%{background:transparent;}}
 @media (prefers-reduced-motion:reduce){tr.linha-foco td{animation:none;background:var(--blue-pale);}}
+
+/* Lista de pastas menos poluída (0.38.2): Ver no portal só com o ícone; lixeira com conteúdo em vermelho de contorno, não sólido em todas as linhas */
+.btn.ver-portal.icone{width:32px;padding:0;justify-content:center;}
+.btn.btn-perigo{background:transparent;color:var(--brand-red);border-color:color-mix(in srgb,var(--brand-red) 55%,transparent);font-weight:600;}
+.btn.btn-perigo:hover{background:color-mix(in srgb,var(--brand-red) 12%,transparent);border-color:var(--brand-red);}
+.sem-acao{font-size:var(--fs-meta);white-space:nowrap;cursor:help;}
