@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GESTTA_API as G, leituraPermitida, rotuloGestta, criarLeitor, listarFuncionarios, candidatosNotificacao, escolherCampo, valorNoCaminho, contarTarefasAtivas, janelaAtiva, lerFuncionarios, diagnosticarGestta, textoRelatorioGestta, codigosPermissao, escolherPermissao, ehAdministrador } from '../src/gestta-reader.js';
+import { GESTTA_API as G, leituraPermitida, rotuloGestta, criarLeitor, listarFuncionarios, candidatosNotificacao, escolherCampo, valorNoCaminho, contarTarefasAtivas, janelaAtiva, lerFuncionarios, diagnosticarGestta, textoRelatorioGestta, codigosPermissao, escolherPermissao, ehAdministrador, lerPermissoes, mesclarPermissoes } from '../src/gestta-reader.js';
 import { checkPermNaoReconhecido } from '../src/rules.js';
 import { AuthError } from '../src/onvio-reader.js';
 
@@ -164,4 +164,22 @@ test('diagnóstico: nomes das permissões, sem dizer de quem', async () => {
   const txt = textoRelatorioGestta(rep);
   assert.match(txt, /Permissão do documento não reconhecido: UNRECOGNIZED_DOCUMENT/);
   assert.ok(!/Func 3/.test(txt));
+});
+
+// Josué, 30/11/2026: "ele não está lendo o Gestta ao vivo" (devolveu a permissão pelo Gestta e o nome não voltou)
+test('leitura leve: só os cadastros (sem contar tarefas) e a junção com a leitura guardada', async () => {
+  const api = fakeGestta({ n: 6 });
+  api.usuarios.forEach((u, i) => { u.permissions = i === 1 ? ['UNRECOGNIZED_DOCUMENT'] : ['DOCUMENT_WRITE']; });
+  const completa = await lerFuncionarios(criarLeitor(api));
+  const guardada = { coletadoEm: 1, users: completa.users, permissao: completa.permissao, permissoesVistas: completa.permissoesVistas };
+  assert.deepEqual(completa.users.filter(u => u.anexaNaoReconhecido).map(u => u.nome), ['Func 2']);
+  // a permissão foi devolvida a Func 3 direto no Gestta
+  api.usuarios[2].permissions = ['UNRECOGNIZED_DOCUMENT']; api.chamadas.length = 0;
+  const r = await lerPermissoes(criarLeitor(api));
+  assert.ok(!api.chamadas.some(c => /task\/search/.test(c)));                                     // nada de contar tarefas
+  const nova = mesclarPermissoes(guardada, r, 99);
+  assert.deepEqual(nova.users.filter(u => u.anexaNaoReconhecido).map(u => u.nome), ['Func 2', 'Func 3']);
+  assert.equal(nova.permEm, 99); assert.equal(nova.coletadoEm, 1);
+  assert.ok(nova.users.every(u => 'tarefasAtivas' in u));                                          // o resto da leitura completa fica
+  assert.equal(nova.users.length, guardada.users.length);
 });

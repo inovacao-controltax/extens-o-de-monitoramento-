@@ -16,6 +16,7 @@ import { urlDoOnvio, voltaDaUrl, voltaSegura, PORTAL_INICIO } from '../src/ver-p
 import { corpoDoPadrao, corrigirNotificacoes, desfazerNotificacoes, MOTIVOS_NOTIF } from '../src/corrigir-notif.js';
 import { tirarPermissao, devolverPermissao, MOTIVOS_PERM } from '../src/gestta-permissao.js';
 import { criarLeitorGestta, criarEscritorGestta } from '../src/gestta-tab.js';
+import { lerPermissoes, mesclarPermissoes } from '../src/gestta-reader.js';
 import { CHAVE_HIST, naoVistas, marcarVistas, evolucao, paraCsv, resumoDoDia } from '../src/historico.js';
 
 const $ = id => document.getElementById(id);
@@ -319,12 +320,31 @@ function falta(k) {
   if (real().lendo && !snapCompleto) return { txt: 'Lendo as empresas do Onvio…' };
   return null;
 }
+// Lê as permissões no Gestta agora (aba aberta e o botão "Ler agora"): sem contar tarefas, só o cadastro de cada um. Ao abrir a aba, só se a
+// última leitura tem mais de 30 s; nunca enquanto uma correção está andando.
+let lendoPerm = false;
+async function lerPermAgora(silencioso = false) {
+  if (lendoPerm || corrigindo) return;
+  if (!gsnap || !('permissoesVistas' in gsnap)) { if (!silencioso) toast('O Gestta ainda não foi lido nenhuma vez: abra o Gestta logado e espere a primeira leitura.', 'warn'); return; }
+  if (silencioso && Date.now() - Math.max(gsnap.permEm || 0, gsnap.coletadoEm || 0) < 30 * 1000) return;
+  lendoPerm = true; if (state.view === 'permissoes') render(false);
+  try {
+    const leitor = await criarLeitorGestta(), cfgAgora = await loadConfig();
+    const r = await lerPermissoes(leitor, { permissao: cfgAgora.gesttaPermNaoRec || '' });
+    const atual = (await chrome.storage.local.get('monitor-gestta'))['monitor-gestta'];
+    gsnap = mesclarPermissoes(atual, r); await chrome.storage.local.set({ 'monitor-gestta': gsnap });
+    if (!silencioso) toast(`Permissões lidas no Gestta agora: ${r.funcionarios.filter(f => !f.admin && f.anexaNaoReconhecido).length} com a permissão.`);
+  } catch (e) { if (!silencioso) toast(String(e && e.message || e), 'warn'); }
+  finally { lendoPerm = false; recompute(); renderNav(); render(false); }
+}
 // Qual permissão está sendo comparada, para dar para conferir (o nome interno do Gestta ainda não foi confirmado: 0.41.0 acha pelo nome).
 function permInfoHtml() {
   if (!gsnap || !gsnap.permissao) return '';
   const nao = (gsnap.users || []).filter(u => !u.admin), tem = nao.filter(u => u.anexaNaoReconhecido === true).length;
   const outras = (gsnap.permissoesVistas || []).filter(n => n !== gsnap.permissao && /RECOGNI|RECONHEC|IDENTIF|UNKNOWN|EXPRESS|DOCUMENT/i.test(n));
-  return `<p class="note-txt" style="margin:10px 16px 14px">Permissão comparada no Gestta: <span class="num">${esc(gsnap.permissao)}</span>${gsnap.permissaoConfigurada ? ' (escolhida em Coleta)' : ' (achada pelo nome)'} · <b>${tem}</b> de ${nao.length} analistas e gestores têm. Se não for a de "anexar documentos não reconhecidos", escolha a certa em <b>Coleta do Onvio › Gestta</b>.${outras.length ? ` Outras parecidas que existem: ${outras.slice(0, 8).map(n => `<span class="num">${esc(n)}</span>`).join(', ')}.` : ''}</p>`;
+  const quando = Math.max(gsnap.permEm || 0, gsnap.coletadoEm || 0);
+  const lida = `<span style="display:flex;gap:8px;align-items:center;margin:10px 16px 0"><span class="muted">${lendoPerm ? '<span class="gira" aria-hidden="true"></span> Lendo as permissões no Gestta…' : `Lido no Gestta às ${esc(new Date(quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))} · atualiza sozinho a cada 3 min com o Gestta aberto`}</span>${lendoPerm ? '' : '<button type="button" class="btn btn-sm" data-ler-perm>Ler agora</button>'}</span>`;
+  return lida + `<p class="note-txt" style="margin:10px 16px 14px">Permissão comparada no Gestta: <span class="num">${esc(gsnap.permissao)}</span>${gsnap.permissaoConfigurada ? ' (escolhida em Coleta)' : ' (achada pelo nome)'} · <b>${tem}</b> de ${nao.length} analistas e gestores têm. Se não for a de "anexar documentos não reconhecidos", escolha a certa em <b>Coleta do Onvio › Gestta</b>.${outras.length ? ` Outras parecidas que existem: ${outras.slice(0, 8).map(n => `<span class="num">${esc(n)}</span>`).join(', ')}.` : ''}</p>`;
 }
 // A permissão vem da leitura do Gestta (aba do Gestta aberta, com administrador ou gestor logado). Sem ela, o bloco diz o que falta, nunca "0".
 function faltaPermissoes() {
@@ -862,6 +882,7 @@ function render(animar = false) {
   v.querySelectorAll('[data-corrigir-manual]').forEach(e => e.addEventListener('click', () => corrigirManual(e, e.dataset.corrigirManual)));
   v.querySelectorAll('[data-lixeira-um]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, false, e.dataset.lixeiraUm)));
   v.querySelectorAll('[data-lixeira-um-conteudo]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, true, e.dataset.lixeiraUmConteudo)));
+  v.querySelectorAll('[data-ler-perm]').forEach(e => e.addEventListener('click', () => lerPermAgora(false)));
   v.querySelectorAll('[data-perm-um]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e, e.dataset.permUm)));
   v.querySelectorAll('[data-tirar-perm]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e)));
   v.querySelectorAll('[data-devolver-perm]').forEach(e => e.addEventListener('click', devolverPermAgora));
@@ -973,7 +994,7 @@ function abrirAlertas() {
   d.querySelector('#al-fecha').addEventListener('click', () => d.close());
   d.querySelector('#al-vistas').addEventListener('click', async () => { try { await chrome.storage.local.set({ [CHAVE_HIST]: marcarVistas(hist) }); } catch (e) { /* fora da extensão */ } hist = marcarVistas(hist); sino(); d.close(); toast('Marcadas como vistas'); });
 }
-function go(k) { state.view = k; render(true); window.scrollTo(0, 0); }
+function go(k) { state.view = k; render(true); window.scrollTo(0, 0); if (k === 'permissoes') lerPermAgora(true); }
 
 $('search').addEventListener('input', () => { if (state.view !== 'config' && state.view !== 'coleta') render(); });
 $('cfgBtn').addEventListener('click', () => go('config'));

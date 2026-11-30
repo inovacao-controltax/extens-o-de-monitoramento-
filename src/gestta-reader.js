@@ -191,6 +191,40 @@ export async function lerFuncionarios(leitor, { campo = '', permissao = '', paus
   return { users, campo: campoUsado, candidatos: achados, qualidade: q, permissao: perm, permissoesVistas };
 }
 
+// ---------- Leitura leve, só das permissões (0.42.1) ----------
+/*
+ * Josué, 30/11/2026: "ele não está lendo o Gestta ao vivo, pois eu tirei a permissão de uma analista pela extensão e depois devolvi a
+ * permissão pelo Gestta e o nome da analista não voltou para a lista". A leitura completa (com a contagem de tarefas) é de hora em hora;
+ * esta só abre o cadastro de cada funcionário ativo (sem contar tarefas), roda a cada poucos minutos e na hora em que a aba é aberta.
+ */
+export async function lerPermissoes(leitor, { permissao = '', paralelo = 2, pausa } = {}) {
+  let funcs;
+  try { funcs = (await listarFuncionarios(leitor, { pausa })).filter(f => f.ativo); }
+  catch (e) { if (e instanceof AuthError && /403/.test(e.message)) throw new AuthError('Seu acesso ao Gestta não inclui o cadastro de funcionários (precisa ser gestor ou administrador).'); throw e; }
+  const vistas = new Set(), tem = new Map(); let falhas = 0;
+  await emParalelo(funcs.map(f => async () => {
+    try { const det = await leitor('GET', `${GESTTA_API}/admin/company/user/${f.id}`); if (det && (det.permissions || det.permission)) { const c = codigosPermissao(det); c.forEach(x => vistas.add(x)); tem.set(f.id, new Set(c)); } }
+    catch (e) { if (e instanceof AuthError) throw e; falhas++; }
+    if (pausa) await pausa(40);
+  }), paralelo);
+  const lista = [...vistas].sort(), perm = escolherPermissao(lista, permissao);
+  return { permissao: perm, permissoesVistas: lista, falhas,
+    funcionarios: funcs.map(f => ({ id: f.id, nome: f.nome, email: f.email, setor: f.setores.join(', '), role: f.role, admin: ehAdministrador(f), anexaNaoReconhecido: perm && tem.has(f.id) ? tem.get(f.id).has(perm) : null })) };
+}
+/**
+ * Junta a leitura leve na leitura guardada: atualiza o sim/não de cada um, inclui quem entrou e tira quem saiu (inativo), mantendo o resto
+ * (tarefas e notificação) da leitura completa. Quem a leitura leve não conseguiu abrir mantém o valor de antes.
+ */
+export function mesclarPermissoes(snap, r, agora = Date.now()) {
+  const antes = new Map(((snap && snap.users) || []).map(u => [u.id, u]));
+  const users = r.funcionarios.map(f => {
+    const u = antes.get(f.id);
+    const valor = f.anexaNaoReconhecido === null && u && r.permissao && u.anexaNaoReconhecido !== undefined && (!snap || snap.permissao === r.permissao) ? u.anexaNaoReconhecido : f.anexaNaoReconhecido;
+    return u ? { ...u, nome: f.nome, setor: f.setor, role: f.role, admin: f.admin, anexaNaoReconhecido: valor } : { ...f, tarefasAtivas: null, notificaTarefa: null, anexaNaoReconhecido: valor };
+  });
+  return { ...(snap || {}), users, permissao: r.permissao, permissoesVistas: r.permissoesVistas, permEm: agora };
+}
+
 // ---------- Diagnóstico (só nomes de campos e contagens) ----------
 const contar = arr => arr.reduce((m, x) => (m[x] = (m[x] || 0) + 1, m), {});
 export async function diagnosticarGestta(leitor, { chamadas = [], campo = '', permissao = '' } = {}) {
