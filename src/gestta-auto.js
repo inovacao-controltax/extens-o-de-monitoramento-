@@ -1,6 +1,7 @@
 // Leitura automática dos funcionários do Gestta (notificações), em segundo plano, a partir da própria página do Gestta.
 // A cada 60 min (ou quando não há dados). Não pré-julga o papel da pessoa: tenta ler e, se o Gestta recusar (403), diz que falta acesso. SÓ LEITURA, lista fechada.
-// O token nunca sai da página; só os dados limpos são guardados (nome, setor, tarefas ativas e o sim/não da notificação).
+// O token nunca sai da página; só os dados limpos são guardados (nome, setor, tarefas ativas, o sim/não da notificação e o sim/não da
+// permissão de anexar documentos não reconhecidos; das permissões, fora isso, só os nomes das que existem, sem dizer de quem).
 import { criarLeitor, lerFuncionarios, GESTTA_API } from './gestta-reader.js';
 import { buscarGestta } from './gestta-pagina.js';
 import { AuthError } from './onvio-reader.js';
@@ -26,14 +27,15 @@ export async function rodarGestta() {
     const cfg = await loadConfig(); if (cfg.autoLer === false) return;
     const snap = (await st().get(CHAVE_GESTTA))[CHAVE_GESTTA], estado = (await st().get(CHAVE_ESTADO_GESTTA))[CHAVE_ESTADO_GESTTA];
     if (estado && estado.estado !== 'ok' && estado.estado !== 'rodando' && estado.fimEm && Date.now() - estado.fimEm < 30 * 60 * 1000) return;
-    const campoMudou = snap && (cfg.gesttaCampo || '') !== (snap.campoConfigurado || '');
+    const campoMudou = snap && ((cfg.gesttaCampo || '') !== (snap.campoConfigurado || '') || (cfg.gesttaPermNaoRec || '') !== (snap.permissaoConfigurada || '') || !('permissoesVistas' in snap));
     if (snap && !campoMudou && Date.now() - snap.coletadoEm < 60 * 60 * 1000) return;
     rodando = true;
     if (!(await pegarTrava())) { rodando = false; return; }
     const leitor = criarLeitor((m, u, c) => buscarGestta(m, u, c));
     gravarEstado({ estado: 'rodando', feito: 0, total: 0, msg: 'Lendo os funcionários do Gestta…' });
-    const r = await lerFuncionarios(leitor, { campo: cfg.gesttaCampo || '', pausa, onProgresso: p => gravarEstado({ estado: 'rodando', feito: p.feito, total: p.total, msg: `Gestta: ${p.feito} de ${p.total} funcionários` }) });
-    await st().set({ [CHAVE_GESTTA]: { coletadoEm: Date.now(), users: r.users, campo: r.campo, campoConfigurado: cfg.gesttaCampo || '', candidatos: r.candidatos, qualidade: r.qualidade } });
+    const r = await lerFuncionarios(leitor, { campo: cfg.gesttaCampo || '', permissao: cfg.gesttaPermNaoRec || '', pausa, onProgresso: p => gravarEstado({ estado: 'rodando', feito: p.feito, total: p.total, msg: `Gestta: ${p.feito} de ${p.total} funcionários` }) });
+    await st().set({ [CHAVE_GESTTA]: { coletadoEm: Date.now(), users: r.users, campo: r.campo, campoConfigurado: cfg.gesttaCampo || '', candidatos: r.candidatos, qualidade: r.qualidade,
+      permissao: r.permissao, permissaoConfigurada: cfg.gesttaPermNaoRec || '', permissoesVistas: r.permissoesVistas } });
     gravarEstado({ estado: 'ok', fimEm: Date.now(), feito: r.users.length, total: r.users.length, msg: `Gestta lido: ${r.users.length} funcionários` });
   } catch (e) {
     const semAcesso = e instanceof AuthError && /não inclui/.test(e.message);          // o Gestta recusou o cadastro de funcionários (403)

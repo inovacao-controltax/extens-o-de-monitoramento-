@@ -32,6 +32,8 @@ export async function renderColeta(root, { toast, onChanged }) {
       <p id="abaG" class="note-txt"></p>
       <div class="field" id="f-campo"><label for="campo">Campo da notificação (opcional)</label>
         <input id="campo" class="num" spellcheck="false" autocomplete="off" placeholder="ex.: notifications.task_received"><span class="hint">Deixe vazio para a extensão detectar sozinha. Se ela não achar, use "Aprender chamadas" abaixo.</span></div>
+      <div class="field" id="f-perm"><label for="perm">Permissão do documento não reconhecido (opcional)</label>
+        <input id="perm" class="num" list="permLista" spellcheck="false" autocomplete="off" placeholder="detectar pelo nome"><datalist id="permLista"></datalist><span class="hint">Nenhum analista pode ter esta permissão. Deixe vazio para a extensão achar pelo nome; se ela não achar, escolha na lista (são as permissões que existem no Gestta).</span></div>
       <div class="row"><button class="btn" id="testarG" type="button">Testar leitura do Gestta</button><button class="btn" id="aprender" type="button">Aprender chamadas (2 h)</button><button class="btn btn-ghost" id="verObs" type="button">Ver chamadas observadas</button></div>
       <div id="dadosG"></div></section>
     <section class="card wide"><h2>Relatório do teste</h2>
@@ -110,17 +112,21 @@ export async function renderColeta(root, { toast, onChanged }) {
     let g = null, e = null;
     try { const r = await chrome.storage.local.get(['monitor-gestta', 'monitor-gestta-estado']); g = r['monitor-gestta']; e = r['monitor-gestta-estado']; } catch (x) { /* fora da extensão */ }
     const linhas = [];
-    if (g) { const desl = g.users.filter(u => u.notificaTarefa === false).length; linhas.push(`Gestta lido em <b>${new Date(g.coletadoEm).toLocaleString('pt-BR')}</b>: ${g.users.length} funcionários · campo da notificação: <span class="num">${esc(g.campo || 'não identificado')}</span> · com aviso desligado: <b>${g.campo ? desl : '—'}</b>`); }
+    if (g) { const desl = g.users.filter(u => u.notificaTarefa === false).length; linhas.push(`Gestta lido em <b>${new Date(g.coletadoEm).toLocaleString('pt-BR')}</b>: ${g.users.length} funcionários · campo da notificação: <span class="num">${esc(g.campo || 'não identificado')}</span> · com aviso desligado: <b>${g.campo ? desl : '—'}</b>`);
+      if ('permissoesVistas' in g) { const podem = g.users.filter(u => u.anexaNaoReconhecido === true && !u.admin).length; linhas.push(`Permissão do documento não reconhecido: <span class="num">${esc(g.permissao || 'não identificada')}</span> · analistas e gestores com ela: <b>${g.permissao ? podem : '—'}</b>`);
+        $('#permLista').innerHTML = (g.permissoesVistas || []).map(n => `<option value="${esc(n)}"></option>`).join(''); } }
     if (e && e.estado !== 'ok') linhas.push(`<span class="badge ${e.estado === 'rodando' ? 's-warn' : 's-late'}">${esc(e.estado === 'rodando' ? 'Lendo' : e.estado === 'sem_acesso' ? 'Sem acesso' : e.estado === 'sem_sessao' ? 'Sem sessão' : 'Erro')}</span> ${esc(e.msg || '')}`);
     $('#dadosG').innerHTML = linhas.length ? `<p class="note-txt">${linhas.join('<br>')}</p>` : '<p class="note-txt">Ainda não leu o Gestta nesta máquina.</p>';
   }
   const cfgG = await loadConfig(); $('#campo').value = cfgG.gesttaCampo || '';
   $('#campo').addEventListener('change', async e => { const c = await loadConfig(); c.gesttaCampo = e.target.value.trim(); const r = await saveConfig(c); toast(r.ok ? 'Campo salvo, o Gestta será lido de novo' : 'Não foi possível salvar', r.ok ? 'ok' : 'warn'); });
+  $('#perm').value = cfgG.gesttaPermNaoRec || '';
+  $('#perm').addEventListener('change', async e => { const c = await loadConfig(); c.gesttaPermNaoRec = e.target.value.trim().toUpperCase(); const r = await saveConfig(c); toast(r.ok ? 'Permissão salva, o Gestta será lido de novo' : 'Não foi possível salvar', r.ok ? 'ok' : 'warn'); });
   $('#testarG').addEventListener('click', async () => {
     $('#testarG').disabled = true; $('#rel').textContent = 'Lendo o Gestta…'; $('#copiar').disabled = true;
     try {
       const log = [], leitor = await criarLeitorGestta({ onChamada: c => log.push(c) });
-      const rep = await diagnosticarGestta(leitor, { chamadas: log, campo: $('#campo').value.trim() });
+      const rep = await diagnosticarGestta(leitor, { chamadas: log, campo: $('#campo').value.trim(), permissao: $('#perm').value.trim() });
       $('#rel').textContent = textoRelatorioGestta(rep); $('#copiar').disabled = false;
       toast(rep.passos.every(p => p.ok) ? 'Gestta: leitura funcionando' : 'Gestta: leitura com problemas, veja o relatório', rep.passos.every(p => p.ok) ? 'ok' : 'warn');
     } catch (e) { const m = e instanceof AuthError ? e.message : `Erro na leitura: ${e.message}`; $('#rel').textContent = m; toast(m, 'warn'); }

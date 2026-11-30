@@ -13,6 +13,7 @@ export const DEFAULT_CONFIG = {
   carenciaTreinoDias: 30,   // Josué, 30/11/2026: treinada há menos de 30 dias e sem usar o portal ainda está em carência; passados os 30 dias sem uso, registra
   autoLer: true,      // ler o Onvio sozinho, em segundo plano, quando os dados têm mais de horasAuto
   horasAuto: 6,
+  gesttaPermNaoRec: '',   // nome da permissão "anexar documentos não reconhecidos" no Gestta (vazio = detectar pelo nome)
   gesttaCampo: '',    // caminho do campo "recebe notificação de tarefa nova" no cadastro do funcionário (vazio = detectar)
   notifModelo: 'Patricia Barcelos',   // usuário do escritório cuja configuração de notificações É o padrão (Josué, 27/11/2026); quem difere dele está fora do padrão
   notifPadraoDesligado: true,   // funcionário SEM configuração salva (404) conta como desativado? Confirmado: no Onvio ele aparece com "nova Solicitação" desmarcada

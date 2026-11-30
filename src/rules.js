@@ -118,6 +118,16 @@ export function checkNotificacoes(users) {
     .sort((a, b) => (b.tarefasAtivas ?? 0) - (a.tarefasAtivas ?? 0));
 }
 
+/**
+ * Funcionários do Gestta que podem anexar documentos não reconhecidos (Josué, 30/11/2026: "nenhum analista ter permissão de anexar
+ * documentos não reconhecidos"). Administradores ficam de fora (têm tudo pelo papel). Só entra quem o Gestta disse que tem (true).
+ */
+export function checkPermNaoReconhecido(users) {
+  return (users || []).filter(u => u && u.anexaNaoReconhecido === true && !u.admin)
+    .map(u => ({ nome: u.nome, setor: u.setor || '', email: u.email || '', role: u.role || '', id: u.id || '' }))
+    .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+}
+
 /** Nome legível de um campo da configuração de notificações do Onvio. */
 const ROTULOS_NOTIF = { newTicket: 'Nova Solicitação', newTopic: 'Trâmite realizado', completedTopic: 'Trâmite concluído', concludedTopic: 'Trâmite concluído', forwardedTopic: 'Trâmite encaminhado', responsible: 'Vínculo de responsável', assign: 'Vínculo de responsável', document: 'Documento visualizado', cnd: 'Nova CND' };
 export function rotuloCampoNotif(c) {
@@ -152,5 +162,6 @@ export function analyze(snapshot, cfg, now = new Date()) {
     pastas: checkPastas(docs, cfg, snapshot.pastasModelo),
     semEnvio: checkSemEnvio(docs, trained, cfg, now, snapshot.solic, snapshot.demanda).filter(r => !(cfg.silenciadas || []).some(x => x.cnpj === r.cnpj && silenciadaAgora(x, now))),
     notificacoes: snapshot.notif ? checkNotificacoesOnvio(snapshot.notif, cfg) : checkNotificacoes(snapshot.users || []),
+    permissoes: checkPermNaoReconhecido(snapshot.users || []),
   };
 }

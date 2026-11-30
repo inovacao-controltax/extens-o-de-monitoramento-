@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { GESTTA_API as G, leituraPermitida, rotuloGestta, criarLeitor, listarFuncionarios, candidatosNotificacao, escolherCampo, valorNoCaminho, contarTarefasAtivas, janelaAtiva, lerFuncionarios, diagnosticarGestta, textoRelatorioGestta } from '../src/gestta-reader.js';
+import { GESTTA_API as G, leituraPermitida, rotuloGestta, criarLeitor, listarFuncionarios, candidatosNotificacao, escolherCampo, valorNoCaminho, contarTarefasAtivas, janelaAtiva, lerFuncionarios, diagnosticarGestta, textoRelatorioGestta, codigosPermissao, escolherPermissao, ehAdministrador } from '../src/gestta-reader.js';
+import { checkPermNaoReconhecido } from '../src/rules.js';
 import { AuthError } from '../src/onvio-reader.js';
 
 const id = n => String(n).padStart(24, 'a');
@@ -123,4 +124,44 @@ test('Gestta escondendo as tarefas (usuário sem departamento): todas as contage
   assert.ok(rep.avisos.some(a => /departamento vinculado/.test(a)));
   const bom = await lerFuncionarios(criarLeitor(fakeGestta({ n: 12, tarefas: i => 1 + (i % 3) })));
   assert.equal(bom.qualidade.todosZero, false);
+});
+
+// Josué, 30/11/2026: "nenhum analista ter permissão de anexar documentos não reconhecidos; a extensão tem que monitorar isso também" (Gestta)
+test('permissões: lê qualquer formato e acha a do documento não reconhecido pelo nome', () => {
+  assert.deepEqual(codigosPermissao({ permissions: ['document_write', 'UNRECOGNIZED_DOCUMENT_ATTACH'] }), ['DOCUMENT_WRITE', 'UNRECOGNIZED_DOCUMENT_ATTACH']);
+  assert.deepEqual(codigosPermissao({ permissions: [{ name: 'A', enabled: true }, { name: 'B', enabled: false }, { key: 'C' }] }), ['A', 'C']);
+  assert.deepEqual(codigosPermissao({ permissions: { X: true, Y: false } }), ['X']);
+  assert.deepEqual(codigosPermissao({}), []);
+  assert.equal(escolherPermissao(['DOCUMENT_WRITE', 'UNRECOGNIZED_DOCUMENT_ATTACH']), 'UNRECOGNIZED_DOCUMENT_ATTACH');
+  assert.equal(escolherPermissao(['DOCUMENTO_NAO_RECONHECIDO', 'X']), 'DOCUMENTO_NAO_RECONHECIDO');
+  assert.equal(escolherPermissao(['A', 'B']), '');                                                      // nenhuma parece: não chuta
+  assert.equal(escolherPermissao(['UNRECOGNIZED_A', 'NOT_RECOGNIZED_B']), '');                          // duas parecem: não chuta
+  assert.equal(escolherPermissao([], 'express_unknown'), 'EXPRESS_UNKNOWN');                           // a configurada vale mesmo sem ninguém com ela
+  assert.ok(ehAdministrador({ role: 'ROLE_ADMIN' }) && ehAdministrador({ raiz: true }) && !ehAdministrador({ role: 'ROLE_MANAGER' }));
+});
+test('ler funcionários: só o sim/não da permissão por pessoa; administrador fora do monitor', async () => {
+  const api = fakeGestta({ n: 12 });
+  api.usuarios.forEach((u, i) => { u.permissions = i % 4 === 0 ? ['DOCUMENT_WRITE', 'ATTACH_UNRECOGNIZED_DOCUMENT'] : ['DOCUMENT_WRITE']; });
+  api.usuarios[8].role = 'ROLE_ADMIN';                                                                    // tem a permissão, mas é administrador
+  const r = await lerFuncionarios(criarLeitor(api));
+  assert.equal(r.permissao, 'ATTACH_UNRECOGNIZED_DOCUMENT');
+  assert.deepEqual(r.permissoesVistas, ['ATTACH_UNRECOGNIZED_DOCUMENT', 'DOCUMENT_WRITE']);
+  assert.ok(r.users.every(u => typeof u.anexaNaoReconhecido === 'boolean' && !('permissions' in u)));
+  const lista = checkPermNaoReconhecido(r.users);
+  assert.deepEqual(lista.map(x => x.nome), ['Func 1']);          // Func 5 está inativo e Func 9 é administrador
+  // ninguém com a permissão e nenhuma configurada: não identifica (o bloco avisa, não diz "0")
+  api.usuarios.forEach(u => { u.permissions = ['DOCUMENT_WRITE']; });
+  const r2 = await lerFuncionarios(criarLeitor(api));
+  assert.equal(r2.permissao, ''); assert.ok(r2.users.every(u => u.anexaNaoReconhecido === null));
+  const r3 = await lerFuncionarios(criarLeitor(api), { permissao: 'ATTACH_UNRECOGNIZED_DOCUMENT' });
+  assert.ok(r3.users.every(u => u.anexaNaoReconhecido === false)); assert.equal(checkPermNaoReconhecido(r3.users).length, 0);
+});
+test('diagnóstico: nomes das permissões, sem dizer de quem', async () => {
+  const api = fakeGestta({ n: 12 });
+  api.usuarios.forEach((u, i) => { u.permissions = i === 2 ? ['UNRECOGNIZED_DOCUMENT'] : ['DOCUMENT_WRITE']; });
+  const rep = await diagnosticarGestta(criarLeitor(api));
+  assert.equal(rep.permissoes.escolhida, 'UNRECOGNIZED_DOCUMENT');
+  const txt = textoRelatorioGestta(rep);
+  assert.match(txt, /Permissão do documento não reconhecido: UNRECOGNIZED_DOCUMENT/);
+  assert.ok(!/Func 3/.test(txt));
 });

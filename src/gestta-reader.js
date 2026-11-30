@@ -1,7 +1,9 @@
 // Leitor do Gestta (Fase 5). SÓ LEITURA, lista fechada, e o token do Gestta NUNCA passa por aqui: o "bruto" injetado faz o fetch dentro
 // da página (com o token que só existe lá) e devolve só { status, ct, body }. Segue as regras do Control Onvio para o Gestta:
 // GET em api.gestta.com.br e um POST que só lê (busca de tarefas, usada só para contar). Do cadastro dos funcionários NADA sensível é
-// lido: permissões, tentativas e último login são descartados antes de qualquer uso.
+// guardado: tentativas e último login são descartados antes de qualquer uso. Das permissões, só UMA vira sim/não por pessoa: "anexar
+// documentos não reconhecidos" (Josué, 30/11/2026: "nenhum analista ter permissão de anexar documentos não reconhecidos, a extensão tem
+// que monitorar isso também"); a lista de permissões de cada um nunca é guardada (só os nomes das permissões que existem, sem dono).
 import { AuthError, lerResposta, camposDe } from './onvio-reader.js';
 
 export const GESTTA_API = 'https://api.gestta.com.br';
@@ -68,6 +70,39 @@ export async function listarFuncionarios(leitor, { pausa } = {}) {
   return [...por.values()];
 }
 
+// ---------- Permissão "anexar documentos não reconhecidos" ----------
+/** Nomes das permissões ligadas no cadastro (array de textos, array de objetos ou objeto sim/não), em MAIÚSCULAS. */
+export function codigosPermissao(det) {
+  const p = det && (det.permissions ?? det.permission);
+  const nome = x => String(x ?? '').trim().toUpperCase();
+  let out = [];
+  if (Array.isArray(p)) {
+    for (const x of p) {
+      if (typeof x === 'string') out.push(nome(x));
+      else if (x && typeof x === 'object') {
+        const n = x.name ?? x.key ?? x.code ?? x.permission ?? x.type ?? x.value;
+        const liga = ['enabled', 'active', 'allowed', 'granted', 'checked'].find(k => typeof x[k] === 'boolean');
+        if (typeof n === 'string' && (liga === undefined || x[liga])) out.push(nome(n));
+      }
+    }
+  } else if (p && typeof p === 'object') for (const [k, v] of Object.entries(p)) { if (v === true) out.push(nome(k)); }
+  return [...new Set(out.filter(Boolean))];
+}
+/** Pelo nome, as permissões que parecem "documento não reconhecido" (inglês ou português). */
+export const PARECE_NAO_RECONHECIDO = /(UN|NOT_?|NON_?|NAO_?|N[AÃ]O_?)(RECOGNI[SZ]|RECONHEC|IDENTIF)|UNKNOWN_?(FILE|DOC)/i;
+/**
+ * Qual permissão é a do documento não reconhecido: a configurada em Coleta (vale mesmo se ninguém a tiver agora, que é o certo) ou a única
+ * que parece pelo nome entre as que existem; senão ''.
+ */
+export function escolherPermissao(vistas, configurada = '') {
+  const c = String(configurada || '').trim().toUpperCase();
+  if (c) return c;
+  const parecidas = vistas.filter(v => PARECE_NAO_RECONHECIDO.test(v));
+  return parecidas.length === 1 ? parecidas[0] : '';
+}
+/** Administrador (ROLE_ADMIN ou dono) tem tudo pelo papel e não entra no monitor: ele vale para os analistas e gestores. */
+export const ehAdministrador = u => !!u && (u.raiz === true || /ADMIN/i.test(String(u.role || '')));
+
 // ---------- Configuração de notificação do funcionário ----------
 const CAMINHO_NOTIF = /(notif|aviso|alert|e-?mail|mail|whats|push|sms|receb|receive)/i;
 const FORTE = /(notif|aviso|alert|receb|receive)/i, TAREFA = /(task|tarefa)/i;
@@ -121,18 +156,20 @@ async function emParalelo(tarefas, n) {
  * notificaTarefa é null quando o campo da notificação ainda não foi identificado (a tela avisa, nunca chuta).
  * Perfil sem acesso ao cadastro (403) vira AuthError com mensagem clara.
  */
-export async function lerFuncionarios(leitor, { campo = '', pausa, paralelo = 4, janela = janelaAtiva(), onProgresso } = {}) {
+export async function lerFuncionarios(leitor, { campo = '', permissao = '', pausa, paralelo = 4, janela = janelaAtiva(), onProgresso } = {}) {
   let funcionarios;
   try { funcionarios = await listarFuncionarios(leitor, { pausa }); }
   catch (e) { if (e instanceof AuthError && /403/.test(e.message)) throw new AuthError('Seu acesso ao Gestta não inclui o cadastro de funcionários (precisa ser gestor ou administrador).'); throw e; }
   const ativos = funcionarios.filter(f => f.ativo);
   let feito = 0, campoUsado = campo, achados = [];
+  const vistas = new Set(), temPerm = new Map();      // id -> só o sim/não da permissão escolhida (decidido no fim, quando todas as permissões já foram vistas)
   const q = { funcionarios: ativos.length, detalhesLidos: 0, falhas: 0, semCampo: 0, semContagem: 0, todosZero: false };
   const users = await emParalelo(ativos.map(f => async () => {
-    const u = { id: f.id, nome: f.nome, email: f.email, setor: f.setores.join(', '), role: f.role, tarefasAtivas: null, notificaTarefa: null };
+    const u = { id: f.id, nome: f.nome, email: f.email, setor: f.setores.join(', '), role: f.role, admin: ehAdministrador(f), tarefasAtivas: null, notificaTarefa: null, anexaNaoReconhecido: null };
     try {
       const det = await leitor('GET', `${GESTTA_API}/admin/company/user/${f.id}`);
       q.detalhesLidos++;
+      if (det && (det.permissions || det.permission)) { const cod = codigosPermissao(det); cod.forEach(c => vistas.add(c)); temPerm.set(f.id, new Set(cod)); }
       const cands = candidatosNotificacao(det);
       if (!campoUsado) { const esc = escolherCampo(cands); if (esc) campoUsado = esc; }
       if (cands.length && !achados.length) achados = cands.map(c => c.caminho);
@@ -147,12 +184,16 @@ export async function lerFuncionarios(leitor, { campo = '', pausa, paralelo = 4,
   }), paralelo);
   // Todos com 0 tarefas e vários funcionários: quase certo que o Gestta está escondendo as tarefas (usuário sem departamento).
   q.todosZero = users.length >= 5 && users.every(u => u.tarefasAtivas === 0);
-  return { users, campo: campoUsado, candidatos: achados, qualidade: q };
+  // a permissão só é escolhida depois de ver as de todos (quem não tem nenhuma ligada também é lido); a lista de cada um não sai daqui
+  const permissoesVistas = [...vistas].sort(), perm = escolherPermissao(permissoesVistas, permissao);
+  if (perm) for (const u of users) if (temPerm.has(u.id)) u.anexaNaoReconhecido = temPerm.get(u.id).has(perm);
+  q.semPermissoes = users.length - temPerm.size;
+  return { users, campo: campoUsado, candidatos: achados, qualidade: q, permissao: perm, permissoesVistas };
 }
 
 // ---------- Diagnóstico (só nomes de campos e contagens) ----------
 const contar = arr => arr.reduce((m, x) => (m[x] = (m[x] || 0) + 1, m), {});
-export async function diagnosticarGestta(leitor, { chamadas = [], campo = '' } = {}) {
+export async function diagnosticarGestta(leitor, { chamadas = [], campo = '', permissao = '' } = {}) {
   const rep = { passos: [], avisos: [] };
   const passo = (nome, ok, detalhe = '') => rep.passos.push({ nome, ok, detalhe });
   try {
@@ -172,10 +213,19 @@ export async function diagnosticarGestta(leitor, { chamadas = [], campo = '' } =
     rep.detalhe = { campos: camposDe(limpo, 80) };
     const cands = candidatosNotificacao(det);
     rep.notificacao = { candidatos: cands.map(c => `${c.caminho}=${c.valor}${c.forte ? ' (provável)' : ''}`), escolhido: escolherCampo(cands, campo) };
-    passo('Cadastro do funcionário', true, `${rep.detalhe.campos.length} campos (permissões e login nunca são lidos)`);
+    passo('Cadastro do funcionário', true, `${rep.detalhe.campos.length} campos (login e tentativas nunca são lidos; das permissões, só os nomes)`);
     if (!cands.length) rep.avisos.push('O cadastro do funcionário não tem nenhum campo verdadeiro/falso de notificação. A configuração pode estar em outra rota: use "Aprender chamadas do Gestta" e abra, no Gestta, a tela de notificações de um funcionário.');
     else if (!rep.notificacao.escolhido) rep.avisos.push('Há campos que parecem de notificação, mas nenhum é claramente "receber aviso de tarefa nova". Escolha o campo em Coleta › Gestta (campo da notificação).');
   } catch (e) { passo('Cadastro do funcionário', false, e.message); }
+  try {
+    // administradores primeiro: costumam ter tudo ligado, então mostram os nomes de todas as permissões
+    const ativos = funcs.filter(f => f.ativo), vistas = new Set(), alvo = [...ativos.filter(ehAdministrador).slice(0, 3), ...ativos.filter(f => !ehAdministrador(f)).slice(0, 12)];
+    for (const f of alvo) codigosPermissao(await leitor('GET', `${GESTTA_API}/admin/company/user/${f.id}`)).forEach(c => vistas.add(c));
+    const lista = [...vistas].sort(), escolhida = escolherPermissao(lista, permissao);
+    rep.permissoes = { lidos: alvo.length, nomes: lista, escolhida };
+    passo('Permissão "anexar documentos não reconhecidos"', !!escolhida, escolhida ? `achada: ${escolhida}` : `não identificada entre ${lista.length} permissões`);
+    if (!escolhida) rep.avisos.push(lista.length ? 'Não deu para saber qual das permissões é "anexar documentos não reconhecidos". Escolha em Coleta › Gestta (Permissão do documento não reconhecido) ou mande este relatório.' : 'Nenhum funcionário da amostra tem permissão ligada no cadastro, ou o Gestta não manda as permissões para o seu usuário (precisa ser administrador).');
+  } catch (e) { passo('Permissão "anexar documentos não reconhecidos"', false, e.message); }
   try {
     const alvo = funcs.filter(f => f.ativo).slice(0, 8), cont = [];
     for (const f of alvo) cont.push(await contarTarefasAtivas(leitor, f.id, janelaAtiva()));
@@ -198,6 +248,7 @@ export function textoRelatorioGestta(rep) {
   if (rep.contagem) L.push(`Contagem de tarefas (amostra): ${JSON.stringify(rep.contagem)}`);
   if (rep.eu) L.push(`Campos do usuário logado: ${rep.eu.campos.join(', ')}`);
   if (rep.detalhe) L.push(`Campos do cadastro do funcionário: ${rep.detalhe.campos.join(', ')}`);
+  if (rep.permissoes) L.push(`Permissões que existem no Gestta (${rep.permissoes.lidos} funcionários lidos, sem dizer de quem): ${rep.permissoes.nomes.join(', ') || '(nenhuma)'}`, `Permissão do documento não reconhecido: ${rep.permissoes.escolhida || '(não identificada)'}`);
   if (rep.notificacao) L.push(`Campos de notificação encontrados: ${rep.notificacao.candidatos.join(' | ') || '(nenhum)'}`, `Campo escolhido: ${rep.notificacao.escolhido || '(nenhum)'}`);
   if (rep.avisos.length) L.push('', ...rep.avisos.map(a => `AVISO: ${a}`));
   if (rep.chamadas && rep.chamadas.length) L.push('', 'Chamadas ao Gestta (rota, quantas, falhas):', ...rep.chamadas.map(c => `  ${c.falhas ? '[FALHOU]' : '[ok]    '} ${c.rota}  x${c.n}${c.falhas ? `  falhas: ${c.falhas}  ${c.erro}` : ''}`));
