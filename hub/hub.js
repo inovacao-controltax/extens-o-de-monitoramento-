@@ -272,6 +272,8 @@ function recadosBase() {
   if (q.semCnpj) out.push({ id: 'cnpj', titulo: `${q.semCnpj} empresa(s) sem CNPJ`, texto: 'Sem CNPJ elas não casam com a lista de treinados do Hub.' });
   if (!cfg.trained.length) out.push({ id: 'treinados', titulo: 'Lista de treinados vazia', texto: 'Cadastre os clientes treinados em Configurações para ativar "Treinados sem envio".' });
   if (!nsnap) out.push({ id: 'notif', titulo: 'Notificações ainda não lidas', texto: 'A leitura das notificações da equipe é automática com o Onvio aberto.' });
+  else if (nsnap.itens.some(u => u && u.estado === 'sem-acesso')) { const l = nsnap.itens.filter(u => u && u.estado === 'sem-acesso').map(u => u.nome);
+    out.push({ id: 'notifrecusa', titulo: `Notificações: o Onvio não deixou ler ${l.length} funcionário(s)`, texto: `Ficaram de fora da comparação: ${l.slice(0, 6).join(', ')}${l.length > 6 ? ` e mais ${l.length - 6}` : ''}. Os outros foram lidos normalmente.` }); }
   else if (nsnap.itens.length && nsnap.itens.every(u => u.estado === 'padrao')) out.push({ id: 'notifpadrao', titulo: 'Notificações: nenhum funcionário com configuração salva', texto: 'Nenhum funcionário teve a configuração alterada. No Onvio eles aparecem desmarcados: marque a opção em Coleta para listá-los.' });
   return out;
 }
@@ -299,6 +301,7 @@ function falta(k) {
   if (k === 'notificacoes') {
     if (!nsnap) return falhouLeitura(nestado) ? { txt: `Não deu para ler as notificações${nestado.msg ? ': ' + nestado.msg : ''}. Tenta de novo sozinho.`, falhou: true } : { txt: 'Lendo as notificações da equipe…' };
     const m = nsnap.modelo;
+    if (m && m.estado === 'sem-acesso') return { txt: `O Onvio não deixou ler as notificações de ${m.nome}, que é o padrão: troque o usuário modelo em Coleta do Onvio ou confira o acesso dele.`, falhou: true };
     if (!(m && m.estado === 'configurado' && m.campos)) return { txt: `Falta o padrão: abra as notificações de ${(m && m.nome) || cfg.notifModelo || 'usuário modelo'} no Onvio e clique em Salvar sem mudar nada.`, falhou: true };
     return null;
   }

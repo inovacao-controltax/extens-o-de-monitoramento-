@@ -642,8 +642,12 @@ export function detectarCamposNovaSolicitacao(caminhos, { email = '', sistema = 
  * 404 = sem configuração salva (padrão do Onvio). Devolve só o necessário para o monitor (nome, estado, sim/não), nunca e-mails.
  */
 export async function lerNotificacoesEscritorio(fetcher, { pausa, paralelo = 4, campos = {}, onProgresso, modelo = '' } = {}) {
-  const equipe = await listarEquipe(fetcher), itens = new Array(equipe.length), cam = new Map();
-  let prox = 0, feito = 0;
+  let equipe;
+  // a mensagem diz QUAL chamada falhou (antes vinha só "Tentativas: … HTTP 401", sem dizer se foi a lista da equipe ou uma pessoa)
+  try { equipe = await listarEquipe(fetcher); }
+  catch (e) { const m = 'Lista da equipe do escritório: ' + (e && e.message || e); throw e instanceof AuthError ? new AuthError(m) : Object.assign(new Error(m), { status: e && e.status }); }
+  const itens = new Array(equipe.length), cam = new Map();
+  let prox = 0, feito = 0, recusados = 0, ultimaRecusa = '';
   const um = async () => {
     for (;;) {
       const i = prox++; if (i >= equipe.length) return;
@@ -651,12 +655,18 @@ export async function lerNotificacoesEscritorio(fetcher, { pausa, paralelo = 4, 
       try {
         const d = await fetcher(URL_NOTIF(id)); item.estado = 'configurado'; item._c = caminhosBooleanos(d); item.cfg = camposDaConfig(d);
         for (const [c, v] of item._c) { const g = cam.get(c) || { sim: 0, nao: 0 }; v ? g.sim++ : g.nao++; cam.set(c, g); }
-      } catch (e) { if (e instanceof AuthError) throw e; if (codigoHttp(e) === 404) item.estado = 'padrao'; }
+      } catch (e) {
+        // o Onvio recusou (401/403) as notificações DESTA pessoa: ela fica de fora, com aviso, e a leitura segue com as outras
+        // (antes uma recusa derrubava a leitura da equipe inteira; Josué, 30/11/2026: "não deu pra ler"). Se recusar todo mundo, é sessão.
+        if (e instanceof AuthError) { item.estado = 'sem-acesso'; recusados++; ultimaRecusa = String(e.message || e).slice(0, 160); }
+        else if (codigoHttp(e) === 404) item.estado = 'padrao';
+      }
       itens[i] = item; feito++; if (onProgresso) onProgresso({ feito, total: equipe.length });
       if (pausa) await pausa(80);
     }
   };
   await Promise.all(Array.from({ length: Math.max(1, paralelo) }, um));
+  if (equipe.length && recusados === equipe.length) throw new AuthError(`Notificações: o Onvio recusou as de todos os ${recusados} funcionários (${ultimaRecusa})`);
   const sel = detectarCamposNovaSolicitacao([...cam.keys()].map(c => [c]), campos);
   for (const it of itens) {
     if (it._c) { const m = new Map(it._c); if (sel.email) it.email = m.has(sel.email) ? m.get(sel.email) : null; if (sel.sistema) it.sistema = m.has(sel.sistema) ? m.get(sel.sistema) : null; }
@@ -666,7 +676,7 @@ export async function lerNotificacoesEscritorio(fetcher, { pausa, paralelo = 4, 
   const nm = s => String(s || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
   const m = modelo ? itens.find(it => it && nm(it.nome) === nm(modelo)) : null;
   const modeloInfo = m ? { nome: m.nome, estado: m.estado, campos: m.estado === 'configurado' ? m.cfg : null } : (modelo ? { nome: modelo, estado: 'nao-achado', campos: null } : null);
-  return { itens, total: equipe.length, campos: sel, modelo: modeloInfo, booleanos: Object.fromEntries([...cam.entries()].map(([c, g]) => [c, `sim ${g.sim} · não ${g.nao}`])) };
+  return { itens, total: equipe.length, recusados, campos: sel, modelo: modeloInfo, booleanos: Object.fromEntries([...cam.entries()].map(([c, g]) => [c, `sim ${g.sim} · não ${g.nao}`])) };
 }
 export function textoRelatorioNotificacoes(rep) {
   const L = ['RELATÓRIO DAS NOTIFICAÇÕES DO ESCRITÓRIO (Onvio; sem nomes, e-mails nem valores por pessoa)', ''];

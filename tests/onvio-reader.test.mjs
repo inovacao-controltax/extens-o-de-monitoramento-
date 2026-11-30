@@ -436,6 +436,14 @@ test('analyze usa notif do Onvio quando existe', () => {
   const p = { newTicketEmail: false }, a = analyze({ docs: [], trained: [], notif: { modelo: { nome: 'M', estado: 'configurado', campos: p }, itens: [{ nome: 'A', estado: 'configurado', cfg: { newTicketEmail: true } }, { nome: 'B', estado: 'configurado', cfg: { newTicketEmail: false } }] } }, DEFAULT_CONFIG);
   assert.equal(a.notificacoes.length, 1); assert.equal(a.notificacoes[0].nome, 'A');
 });
+test('o Onvio recusar UMA pessoa não derruba a leitura; a lista da equipe recusada diz qual chamada foi', async () => {
+  const eq = { items: [1, 2, 3].map(i => ({ id: h32(i), contactId: h32(10 + i), name: 'P' + i })), totalItems: 3, totalPages: 1 };
+  const f = async url => { if (/employees/.test(url)) return eq; if (url.includes(h32(12))) throw new AuthError('Tentativas: HTTP 401'); return { newTicketEmail: true }; };
+  const r = await lerNotificacoesEscritorio(f, { modelo: 'P2' });
+  assert.deepEqual(r.itens.map(i => i.estado), ['configurado', 'sem-acesso', 'configurado']);
+  assert.equal(r.recusados, 1); assert.equal(r.modelo.estado, 'sem-acesso');
+  await assert.rejects(lerNotificacoesEscritorio(async () => { throw new AuthError('Tentativas: HTTP 401'); }), e => e instanceof AuthError && /^Lista da equipe do escritório: /.test(e.message));
+});
 test('erro de sessão na leitura da equipe interrompe tudo', async () => {
   const f = async url => { if (/employees/.test(url)) return { items: [{ id: h32(1), contactId: h32(2), name: 'X' }], totalItems: 1, totalPages: 1 }; throw new AuthError('sessão'); };
   await assert.rejects(lerNotificacoesEscritorio(f), AuthError);
