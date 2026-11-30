@@ -5,12 +5,20 @@ import { guardar, AuthError, fetcherComFallback } from './onvio-reader.js';
 import { escritaPermitida } from './corrigir-escrita.js';
 import { lixeiraPermitida } from './excluir-pastas.js';
 import { notifPermitida } from './corrigir-notif.js';
+import { garantirAba, avisoAba } from './abas.js';
 
 const dorme = ms => new Promise(r => setTimeout(r, ms));
 export async function abaOnvio() {
   const abas = await chrome.tabs.query({ url: 'https://onvio.com.br/*' });
   const pronta = t => !t.discarded && t.status === 'complete';
   return abas.find(t => t.active && pronta(t)) || abas.find(pronta) || abas[0] || null;
+}
+// Sem aba do Onvio, abre por trás (0.43.0, "Abas por trás"); caiu no login, avisa.
+async function abaOuAbrir() {
+  const tab = await abaOnvio(); if (tab) return tab;
+  const r = await garantirAba('onvio');
+  if (!r.tab || r.login || r.erro) throw new AuthError(avisoAba('onvio', r));
+  return r.tab;
 }
 export const visaoCliente = tab => { try { return /^\/clientcenter(\/|$)/i.test(new URL(tab.url).pathname); } catch (e) { return false; } };
 
@@ -41,8 +49,7 @@ async function escreverNaPagina(pedido) {
 }
 /** Executor de escrita pela aba do Onvio. Recusa tudo que não for a escrita da lista fechada. */
 export async function criarEscritor() {
-  const tab = await abaOnvio();
-  if (!tab) throw new AuthError('Não há aba do Onvio aberta. Abra https://onvio.com.br, faça login e tente de novo.');
+  const tab = await abaOuAbrir();
   if (visaoCliente(tab)) throw new AuthError('A aba do Onvio está na visão do cliente. Use o acesso do escritório.');
   return async pedido => {
     if (!escritaPermitida(pedido) && !lixeiraPermitida(pedido) && !notifPermitida(pedido)) return { status: 0 };
@@ -51,8 +58,7 @@ export async function criarEscritor() {
   };
 }
 export async function criarFetcher({ onChamada } = {}) {
-  const tab = await abaOnvio();
-  if (!tab) throw new AuthError('Não há aba do Onvio aberta. Abra https://onvio.com.br, faça login e tente de novo.');
+  const tab = await abaOuAbrir();
   if (visaoCliente(tab)) throw new AuthError('A aba do Onvio está na visão do cliente. Use o acesso do escritório.');
   const por = mundo => async url => {
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: mundo, args: [url], func: buscar });

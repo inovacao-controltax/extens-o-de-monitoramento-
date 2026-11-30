@@ -3,15 +3,22 @@ import { criarLeitor } from './gestta-reader.js';
 import { buscarGestta } from './gestta-pagina.js';
 import { AuthError } from './onvio-reader.js';
 import { permissaoPermitida } from './gestta-permissao.js';
+import { garantirAba, avisoAba } from './abas.js';
 
 export async function abaGestta() {
   const abas = await chrome.tabs.query({ url: 'https://app.gestta.com.br/*' });
   const pronta = t => !t.discarded && t.status === 'complete' && !/\/login/i.test(t.url || '');
   return abas.find(t => t.active && pronta(t)) || abas.find(pronta) || null;
 }
+// Sem aba do Gestta logada, abre por trás (0.43.0, "Abas por trás"); caiu no login, avisa.
+async function abaOuAbrir() {
+  const tab = await abaGestta(); if (tab) return tab;
+  const r = await garantirAba('gestta');
+  if (!r.tab || r.login || r.erro) throw new AuthError(avisoAba('gestta', r));
+  return r.tab;
+}
 export async function criarLeitorGestta({ onChamada } = {}) {
-  const tab = await abaGestta();
-  if (!tab) throw new AuthError('Não há aba do Gestta aberta e logada. Abra https://app.gestta.com.br, faça login e tente de novo.');
+  const tab = await abaOuAbrir();
   const por = mundo => async (m, u, c) => {
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: mundo, func: buscarGestta, args: [m, u, c ?? null] });
     return (res && res.result) || { status: 0, ct: '', body: 'sem resposta da aba' };
@@ -25,8 +32,7 @@ export async function criarLeitorGestta({ onChamada } = {}) {
  * documento não reconhecido); qualquer outro é recusado aqui, antes de chegar à página. Devolve { status, body }.
  */
 export async function criarEscritorGestta() {
-  const tab = await abaGestta();
-  if (!tab) throw new AuthError('Não há aba do Gestta aberta e logada. Abra https://app.gestta.com.br, faça login e tente de novo.');
+  const tab = await abaOuAbrir();
   return async p => {
     if (!permissaoPermitida(p)) return { status: 0, body: 'pedido fora da lista permitida' };
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: 'MAIN', func: buscarGestta, args: [p.metodo, p.url, p.corpo] });

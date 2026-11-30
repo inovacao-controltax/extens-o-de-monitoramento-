@@ -11,6 +11,7 @@ export const DEFAULT_CONFIG = {
   empresaModelo: '9999',   // código no Onvio da empresa com o padrão correto de pastas (EMPRESA EXEMPLO SIMPLES NACIONAL LTDA): as pastas dela são o padrão
   diasSemEnvio: 90,   // Josué, 26/11/2026: o alerta padrão é de 90 dias (era 30)
   carenciaTreinoDias: 30,   // Josué, 30/11/2026: treinada há menos de 30 dias e sem usar o portal ainda está em carência; passados os 30 dias sem uso, registra
+  abasPorTras: true,  // abrir o Onvio/Gestta numa aba por trás quando a extensão precisar e ele não estiver aberto (0.43.0)
   autoLer: true,      // ler o Onvio sozinho, em segundo plano, quando os dados têm mais de horasAuto
   horasAuto: 6,
   gesttaPermNaoRec: '',   // nome da permissão "anexar documentos não reconhecidos" no Gestta (vazio = detectar pelo nome)
