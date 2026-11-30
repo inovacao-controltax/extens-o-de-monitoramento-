@@ -880,8 +880,14 @@ $('themeBtn').addEventListener('click', () => {
   const next = (cur === 'dark' || (!cur && matchMedia('(prefers-color-scheme: dark)').matches)) ? 'light' : 'dark';
   el.setAttribute('data-theme', next);
   try { localStorage.setItem('controlhub-theme', next); } catch (e) { /* sem storage */ }
+  guardarTemaParaCamada();
   toast(next === 'dark' ? 'Tema escuro ativado' : 'Tema claro ativado');
 });
+// o aviso de carregando que a camada desenha sobre o Onvio (src/overlay.js) segue o tema do painel: ele não vê o localStorage do painel, então o painel o guarda
+function guardarTemaParaCamada() {
+  try { const t = document.documentElement.getAttribute('data-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); chrome.storage.local.set({ 'monitor-tema': t }); } catch (e) { /* fora da extensão */ }
+}
+guardarTemaParaCamada();
 
 $('view').innerHTML = '<div class="sk-list"><div class="sk" style="width:60%"></div><div class="sk" style="width:90%"></div><div class="sk" style="width:75%"></div></div>';
 renderNav();
