@@ -101,7 +101,8 @@ function alvoDe(k, r) {
     const tem = /data-notif-um=/.test(acaoNotif(r));
     const urlPessoa = urlNotifPessoa && r.contato ? urlOnvio(urlNotifPessoa.replace('{contato}', encodeURIComponent(r.contato))) : '';
     // sem o endereço da tela ainda: abre o Portal do Cliente e a camada vai pelo menu (Configurações › Notificações do Escritório); roteiro 'notif'
-    return { k, id, titulo: 'Notificações fora do padrão', url: urlPessoa || urlNotifOnvio || PORTAL_INICIO, roteiro: 'notif', linhas: [['Funcionário', r.nome], ['Diferente do padrão', r.motivo || 'Sem aviso de tarefa nova']],
+    // padrao: as 12 opções do usuário modelo, para a tela do analista já aparecer no padrão (só na tela; nada é gravado ali)
+    return { k, id, titulo: 'Notificações fora do padrão', url: urlPessoa || urlNotifOnvio || PORTAL_INICIO, roteiro: 'notif', padrao: tem ? corpoDoPadrao(nsnap.modelo.campos) : null, modelo: tem ? nsnap.modelo.nome : '', linhas: [['Funcionário', r.nome], ['Diferente do padrão', r.motivo || 'Sem aviso de tarefa nova']],
       mudanca: tem ? `Ao corrigir, as opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}.` : '', destaque: r.nome, acao: tem ? 'Voltar e colocar no padrão' : '',
       semUrl: 'Ainda não sei o endereço da tela de notificações. No Onvio, abra Configurações › Notificações dos usuários do escritório e clique em um funcionário: a extensão aprende sozinha e, da próxima vez, vai direto.' };
   }

@@ -42,6 +42,33 @@ export function paginaDe(texto) {
 /** O rótulo "Ir a página" e o botão "Ir" da paginação. */
 export const ehIrAPagina = t => /^ir a pagina$/.test(semAcento(t).replace(/\s+/g, ' ').trim());
 export const ehBotaoIr = t => /^ir$/.test(semAcento(t).trim());
+// ---- A tela de notificações do analista já no padrão (0.37.14; Josué, 30/11/2026: "quando eu clicar em ver no portal as configurações
+// devem estar já configuradas no padrão") ----
+// As 12 opções que a correção grava e onde ficam na tela "Notificações para {nome}" do Onvio (captura de 30/11/2026):
+// seção (título "A cada …") + linha ("Via email" / "Via sistema") + o par "Todos os usuários / Somente desse usuário" (AllContacts).
+export const OPCOES_PADRAO = ['newTicketEmail', 'newTicketSystem', 'newTopicEmail', 'newTopicEmailAllContacts', 'newTopicSystem', 'newTopicSystemAllContacts',
+  'completedTopicEmail', 'completedTopicEmailAllContacts', 'completedTopicSystem', 'completedTopicSystemAllContacts', 'forwardedTopicEmail', 'forwardedTopicEmailAllContacts'];
+/** Título de seção da tela: o começo do nome da opção ('newTicket'…), '' para uma seção que a correção não toca, null se não é título. */
+export function secaoNotif(t) {
+  const v = semAcento(t).replace(/\s+/g, ' ').trim();
+  if (!/^(a cada|quando) /.test(v) || v.length > 90) return null;
+  if (/^a cada nova solicitacao/.test(v)) return 'newTicket';
+  if (/^a cada tramite realizado/.test(v)) return 'newTopic';
+  if (/^a cada tramite concluido/.test(v)) return 'completedTopic';
+  if (/^a cada vinculo de responsavel/.test(v)) return 'forwardedTopic';
+  return '';
+}
+/** A linha "Via email" / "Via sistema": 'Email' | 'System' | ''. */
+export function viaNotif(t) {
+  const v = semAcento(t).replace(/\s+/g, ' ').trim();
+  return /^via e-?mail$/.test(v) ? 'Email' : /^via sistema$/.test(v) ? 'System' : '';
+}
+/** O padrão que veio do painel, conferido: só as 12 opções, só sim/não (incompleto = nada). */
+export function padraoSeguro(p) {
+  if (!p || typeof p !== 'object') return null;
+  const o = {}; for (const k of OPCOES_PADRAO) { if (typeof p[k] !== 'boolean') return null; o[k] = p[k]; }
+  return o;
+}
 /** Campo de busca da tela (pela dica, pelo rótulo ou pelo nome do campo). */
 export const ehCampoBusca = dica => /pesquis|busc|procur|filtr|nome/.test(semAcento(dica));
 const txt = (v, max = 300) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -62,7 +89,8 @@ export function alvoSeguro(a) {
   const linhas = (Array.isArray(a.linhas) ? a.linhas : []).slice(0, 5)
     .map(l => (Array.isArray(l) ? [txt(l[0], 40), txt(l[1], 240)] : null)).filter(l => l && l[0] && l[1]);
   return { k: a.k, id: txt(a.id, 200), titulo: txt(a.titulo, 80), url: urlDoOnvio(a.url), linhas, mudanca: txt(a.mudanca, 240),
-    destaque: txt(a.destaque, 200), acao: txt(a.acao, 40), semUrl: txt(a.semUrl, 240), copiado: a.copiado === true, roteiro: a.roteiro === 'notif' ? 'notif' : '' };
+    destaque: txt(a.destaque, 200), acao: txt(a.acao, 40), semUrl: txt(a.semUrl, 240), copiado: a.copiado === true, roteiro: a.roteiro === 'notif' ? 'notif' : '',
+    padrao: a.k === 'notificacoes' ? padraoSeguro(a.padrao) : null, modelo: txt(a.modelo, 80) };
 }
 
 /** Como levar a página do Onvio ao endereço: 'ficar' (já está ou não há endereço), 'hash' (mesma página, sem recarregar) ou 'abrir'. */
