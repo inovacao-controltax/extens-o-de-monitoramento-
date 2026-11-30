@@ -32,7 +32,7 @@ test('sem envio: limite de dias é "maior que", não "maior ou igual"', () => {
   const r = checkSemEnvio(em(31), t, cfg, NOW);
   assert.equal(r.length, 1); assert.equal(r[0].dias, 31);
 });
-test('sem envio: nunca enviou entra, mas recém-treinado tem carência', () => {
+test('sem envio: nunca usou desde o treinamento entra depois da carência de 30 dias; recém-treinado fica em carência', () => {
   const t = [
     { empresa: 'Velho', cnpj: '2', treinadoEm: '2026-08-01', demanda: [] },
     { empresa: 'Novo', cnpj: '3', treinadoEm: '2026-11-15', demanda: [] },
@@ -107,8 +107,14 @@ test('treinamento: uso anterior ao treinamento não conta, e os dias vêm do tre
   assert.equal(r.desdeTreinoDias, 33);
   assert.equal(r.usoAnteriorDias, 142);
   const cfg = { diasSemEnvio: 90 };
-  assert.equal(checkSemEnvioT([], t, cfg, agora, { '11227086000106': '2026-07-11' }).length, 0, 'treinada há 33 dias não é alerta de 90');
-  assert.equal(checkSemEnvioT([], t, { diasSemEnvio: 30 }, agora, { '11227086000106': '2026-07-11' }).length, 1, 'passado o limite sem usar desde o treino, vira alerta');
+  const alerta = checkSemEnvioT([], t, cfg, agora, { '11227086000106': '2026-07-11' });
+  assert.equal(alerta.length, 1, 'nunca usou desde o treinamento e já passou a carência de 30 dias: aparece (limite 90 não vale para isso)');
+  assert.equal(checkSemEnvioT([], [{ ...t[0], treinadoEm: '2026-11-15' }], cfg, agora, {}).length, 0, 'treinada há 15 dias: carência');
+  assert.equal(checkSemEnvioT([], [{ ...t[0], treinadoEm: '2026-10-31' }], cfg, agora, {}).length, 1, 'treinada há 30 dias: sai da carência');
+  assert.equal(alerta[0].desdeTreinoDias, 33);
+  const doisNunca = checkSemEnvioT([], [...t, { empresa: 'Antiga', cnpj: '45723174000110', treinadoEm: '2026-06-01', demanda: ['Pessoal'] }], cfg, agora, {});
+  assert.equal(doisNunca[0].empresa, 'Antiga', 'treinada há mais tempo e sem uso vem primeiro');
+  assert.equal(checkSemEnvioT([], [{ ...t[0], treinadoEm: '2026-10-28' }], cfg, agora, { '11227086000106': '2026-11-20' }).length, 0, 'usou depois do treino, dentro do limite: não aparece');
   const usou = statusEnvioT([], t, agora, { '11227086000106': '2026-11-10' })[0];      // usou depois do treinamento
   assert.equal(usou.dias, 20);
   assert.equal(usou.semUsoDesdeTreino, false);

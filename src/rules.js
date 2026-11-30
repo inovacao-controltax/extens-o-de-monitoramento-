@@ -97,10 +97,15 @@ export function checkSemEnvio(docs, trained, cfg, now = new Date(), solic = {}, 
   const out = [];
   for (const r of statusEnvio(docs, trained, now, solic, demanda)) {
     if (r.comDemanda === false) continue;      // sem demanda em nenhum setor (segundo o Hub): não há o que enviar, não é alerta
+    // nunca usou o portal desde o treinamento (Josué, 30/11/2026: "se a empresa nunca entrou no portal desde quando foi treinada, é para
+    // aparecer que não está usando o portal… se faz menos de 30 dias que foi treinada, deixar como carência"): aparece depois da carência
+    // de 30 dias do treinamento; quem já usou depois do treino só aparece passado o limite de dias (`diasSemEnvio`)
+    if (r.semUsoDesdeTreino) { if (r.desdeTreinoDias >= (cfg.carenciaTreinoDias ?? 30)) out.push(r); continue; }      // menos de 30 dias de treinada: carência
     const ref = r.dias !== null ? r.dias : (r.treinadoEm ? daysSince(r.treinadoEm, now) : null);
     if (ref === null || ref > cfg.diasSemEnvio) out.push(r);
   }
-  return out.sort((a, b) => (b.dias ?? Infinity) - (a.dias ?? Infinity));
+  // quem nunca usou desde o treino primeiro (o treinado há mais tempo antes); depois os parados há mais tempo
+  return out.sort((a, b) => (b.semUsoDesdeTreino - a.semUsoDesdeTreino) || ((b.semUsoDesdeTreino ? b.desdeTreinoDias : b.dias ?? Infinity) - (a.semUsoDesdeTreino ? a.desdeTreinoDias : a.dias ?? Infinity)));
 }
 
 /** Empresas silenciadas agora: { cnpj, ate: 'AAAA-MM-DD' | '' (sem data), motivo }. Vencida a data, a empresa volta a ser acompanhada. */
