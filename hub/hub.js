@@ -73,10 +73,13 @@ const acaoNome = r => {
     : `<button type="button" class="btn btn-sm btn-acao suave" data-corrigir-manual="${esc(r.docId)}" title="Sem competência no nome nem na pasta: você digita a competência">Corrigir…</button>`;
 };
 const acaoPasta = r => {
-  if (!real() || r.pastaTipo !== 'Projects' || !r.pastaId || r.podeExcluir === false) return '';
+  if (!real()) return '';
+  if (r.pastaTipo !== 'Projects' || !r.pastaId) return '<span class="muted sem-acao" title="Leitura antiga, sem o identificador da pasta: clique em Coletar do Onvio para a extensão poder enviar à lixeira.">Colete de novo</span>';
+  if (r.podeExcluir === false) return '<span class="muted sem-acao" title="O Onvio informa que o seu usuário não tem permissão para apagar esta pasta.">Sem permissão</span>';
   if (r.vazia === true) return `<button type="button" class="btn btn-sm btn-acao" data-lixeira-um="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}">Enviar para a lixeira</button>`;
-  if (r.vazia === false && liberadoComConteudo(r.pasta, cfg.pastasLixeiraComConteudo)) return `<button type="button" class="btn btn-sm btn-perigo" data-lixeira-um-conteudo="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}" title="Esta pasta tem arquivos; você a liberou para ir à lixeira mesmo assim">Lixeira</button>`;
-  if (r.vazia === false) return '<span class="muted sem-acao" title="Esta pasta tem arquivos e não está na lista das que você liberou para ir à lixeira com conteúdo (Configurações). Para apagar, só pelo Onvio, depois de conferir.">Só pelo Onvio</span>';
+  // pasta com arquivos: o botão existe para qualquer nome (Josué, 30/11/2026: "a extensão tem que ser capaz de fazer tudo"); a confirmação
+  // da própria linha, com o aviso de que tem arquivos, vale como autorização. Em lote, só os nomes liberados (Configurações).
+  if (r.vazia === false) return `<button type="button" class="btn btn-sm btn-perigo" data-lixeira-um-conteudo="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}" title="Esta pasta tem arquivos: ela e tudo dentro dela vão para a lixeira do Onvio (dá para restaurar de lá). Pede confirmação.">Lixeira</button>`;
   return '';
 };
 const acaoNotif = r => r.contato && corpoDoPadrao(nsnap && nsnap.modelo && nsnap.modelo.campos) ? `<button type="button" class="btn btn-sm btn-acao" data-notif-um="${esc(r.contato)}">Colocar no padrão</button>` : '';
@@ -505,14 +508,15 @@ async function aplicarPastasNaLeitura(ids) {
 }
 async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = null) {      // nome nulo = todas as vazias; conteudo = as COM conteúdo de um nome liberado; soPasta = só a pasta da linha
   if (corrigindo) { if (soPasta) return toast('Espere a correção em andamento terminar.', 'warn'); corrigindo.parar = true; botao.textContent = 'Parando…'; return; }
-  if (conteudo && !liberadoComConteudo(nome, cfg.pastasLixeiraComConteudo)) return;
+  const liberada = liberadoComConteudo(nome, cfg.pastasLixeiraComConteudo);
+  if (conteudo && !liberada && !soPasta) return;      // em lote só nome liberado; uma pasta da linha vale pela confirmação dela
   const gs = gruposExcluiveis(data('pastas')).filter(x => (nome === null || x.nome === nome) && (conteudo ? x.itensComConteudo.length : x.itens.length)); if (!gs.length) return;
   const todos = gs.flatMap(x => conteudo ? x.itensComConteudo : x.itens).filter(i => !soPasta || i.pastaId === soPasta);
   if (!todos.length) return;
   const primeira = soPasta ? false : conteudo ? !correcoesPastas.rodadas.some(r => r.comConteudo && r.feitos.length) : primeiraLixeira(), itens = primeira ? todos.slice(0, 1) : todos.slice(0, MAX_RODADA);
   const resumo = nome === null && !primeira ? gs.map(x => `${x.nome}: ${x.itens.length}`).join('\n') + '\n\n' : '';
   const amostra = resumo + itens.slice(0, 8).map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}`).join('\n\n');
-  const aviso = conteudo ? `ATENÇÃO: estas pastas TÊM ARQUIVOS DENTRO. Elas e tudo que está nelas vão para a lixeira do Onvio (dá para restaurar de lá). Você liberou a pasta "${nome}".\n\n` : '';
+  const aviso = conteudo ? `ATENÇÃO: ${soPasta ? 'esta pasta TEM ARQUIVOS DENTRO' : 'estas pastas TÊM ARQUIVOS DENTRO'}. ${soPasta ? 'Ela e tudo que está nela vão' : 'Elas e tudo que está nelas vão'} para a lixeira do Onvio (dá para restaurar de lá). ${liberada ? `Você liberou a pasta "${nome}".` : `A pasta "${nome}" não está na sua lista de liberadas: confira os arquivos no Onvio (Ver no portal) antes de confirmar.`}\n\n` : '';
   const okc = await confirmModal({ title: `Enviar ${itens.length} pasta${itens.length === 1 ? '' : 's'} ${conteudo ? '"' + nome + '" COM CONTEÚDO' : nome === null ? 'vazia' + (itens.length === 1 ? '' : 's') : '"' + nome + '"'} para a lixeira do Onvio?`, ok: 'Enviar para a lixeira', danger: true, text: `${aviso}${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só esta pasta, para você conferir no Onvio antes de continuar. ' : ''}${conteudo ? 'Uma por vez, conferindo cada uma antes.' : 'Só pastas vazias, uma por vez, conferindo cada uma antes.'} Vão para a lixeira do Onvio e dá para restaurar de lá.` });
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }

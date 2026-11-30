@@ -271,7 +271,7 @@
     const desc = el => el ? `${el.tagName.toLowerCase()}${el.getAttribute('type') ? '[' + el.getAttribute('type') + ']' : ''}${el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}${textoEl(el) ? ' "' + textoEl(el).slice(0, 15) + '"' : ''}${el.getAttribute('aria-label') ? ' aria="' + el.getAttribute('aria-label').slice(0, 20) + '"' : ''}` : 'não achado';
     return [
       `Diagnóstico do Ver no portal · versão ${chrome.runtime.getManifest().version}`,
-      `Tela: ${location.origin}${semIds(location.pathname)} · procurando: ${a.destaque} (${a.k})`,
+      `Tela: ${location.origin}${semIds(location.pathname + location.hash)} · procurando: ${a.destaque} (${a.k})`,
       `Situação: ${(vp.querySelector('.st') || {}).textContent || ''}`,
       `Paginação: ${pag ? `página ${pag.atual} de ${pag.total}` : 'não achada'} · Ir a página: ${ir ? `${desc(ir.campo)} + ${desc(ir.botao)}` : 'não achado'} · próxima: ${desc(prox)}`,
       barra.diagPag ? `Troca de página: ${JSON.stringify(barra.diagPag)}` : '',
@@ -703,9 +703,15 @@
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
     // vai direto, sem perguntar (Josué, 27/11/2026: "nada ainda"): se uma leitura estava andando nesta aba, ela solta a vez ao sair e recomeça depois
-    mostrarBarra(alvo, modo === 'abrir');
-    if (modo === 'hash') location.hash = new URL(alvo.url).hash;
-    else if (modo === 'abrir') { try { await chrome.storage.local.set({ [ver.CHAVE_VER]: { alvo, em: Date.now() } }); } catch (e) { /* sem storage: a barra não volta depois da recarga */ } location.assign(alvo.url); }
+    // Onvio Gestão (/staff/): trocar só o trecho depois do # não refaz a seleção da empresa e da pasta (a tela de Documentos abre vazia,
+    // diagnóstico de 30/11/2026); então muda o endereço e **recarrega a página**, como uma abertura nova
+    const recarregar = modo === 'abrir' || (modo === 'hash' && /^\/staff(\/|$)/i.test(location.pathname));
+    mostrarBarra(alvo, recarregar);
+    if (recarregar) {
+      try { await chrome.storage.local.set({ [ver.CHAVE_VER]: { alvo, em: Date.now() } }); } catch (e) { /* sem storage: a barra não volta depois da recarga */ }
+      if (modo === 'hash') { location.hash = new URL(alvo.url).hash; setTimeout(() => location.reload(), 150); }
+      else location.assign(alvo.url);
+    } else if (modo === 'hash') location.hash = new URL(alvo.url).hash;
   }
   // Depois da recarga que o "Ver no portal" pediu, a barra volta sozinha nesta página (até 2 min).
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
