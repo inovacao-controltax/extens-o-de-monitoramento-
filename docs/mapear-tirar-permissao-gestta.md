@@ -24,3 +24,7 @@ O modo "Aprender chamadas" registra só método, rota sem ids e nomes/tipos dos 
 - Antes de cada um, a extensão relê o cadastro e só tira essa permissão (nunca mexe em outra, nunca em administrador).
 - Para na primeira recusa do Gestta (401/403); registro do que foi feito para desfazer.
 - Teste com o Gestta simulado antes de ir para o uso.
+
+## Resultado do mapeamento (30/11/2026)
+
+Chamada observada ao salvar: `PUT /admin/v2/company/user/{id}/permission` [200], corpo `permission: lista` (lista de textos: a lista inteira de permissões da pessoa, sem a desmarcada); a resposta devolve o cadastro com `permissions`. Ligado na 0.42.0 (`src/gestta-permissao.js`, testes em `tests/gestta-permissao.test.mjs`). O nome exato da permissão ainda é o achado pelo nome (ou escolhido em Coleta): a confirmação mostra o nome antes de qualquer gravação.
