@@ -315,6 +315,13 @@ function falta(k) {
   if (real().lendo && !snapCompleto) return { txt: 'Lendo as empresas do Onvio…' };
   return null;
 }
+// Qual permissão está sendo comparada, para dar para conferir (o nome interno do Gestta ainda não foi confirmado: 0.41.0 acha pelo nome).
+function permInfoHtml() {
+  if (!gsnap || !gsnap.permissao) return '';
+  const nao = (gsnap.users || []).filter(u => !u.admin), tem = nao.filter(u => u.anexaNaoReconhecido === true).length;
+  const outras = (gsnap.permissoesVistas || []).filter(n => n !== gsnap.permissao && /RECOGNI|RECONHEC|IDENTIF|UNKNOWN|EXPRESS|DOCUMENT/i.test(n));
+  return `<p class="note-txt" style="margin:10px 16px 14px">Permissão comparada no Gestta: <span class="num">${esc(gsnap.permissao)}</span>${gsnap.permissaoConfigurada ? ' (escolhida em Coleta)' : ' (achada pelo nome)'} · <b>${tem}</b> de ${nao.length} analistas e gestores têm. Se não for a de "anexar documentos não reconhecidos", escolha a certa em <b>Coleta do Onvio › Gestta</b>.${outras.length ? ` Outras parecidas que existem: ${outras.slice(0, 8).map(n => `<span class="num">${esc(n)}</span>`).join(', ')}.` : ''}</p>`;
+}
 // A permissão vem da leitura do Gestta (aba do Gestta aberta, com administrador ou gestor logado). Sem ela, o bloco diz o que falta, nunca "0".
 function faltaPermissoes() {
   const e = gestado, rodando = e && e.estado === 'rodando';
@@ -427,7 +434,7 @@ function enviosHtml() {
   const lim = state.lim.envios || LIM, total = rows.length;
   const sit = r => ({ uso: badge('Em uso', 's-ok'), sem: badge('Sem uso', 's-warn'), semreg: badge(r.semUsoTreino ? 'Não usou desde o treino' : 'Sem registro', 's-late'), novo: badge(`Em carência · treinada há ${r.desdeTreinoDias} dias`, 's-pend'), semdem: badge('Sem demanda', 's-ok') })[classe(r)];
   const chip = (k, rot, n) => `<button type="button" data-env-classe="${k}" aria-pressed="${sel === k}">${rot} <small>${n}</small></button>`;
-  const todasSolic = ssnap && ssnap.escopo === 'todas-v2';
+  const todasSolic = ssnap && ssnap.escopo === 'todas-v2' && ssnap.completo !== false;
   const nota = `Uso do portal = arquivo enviado pelo cliente ou atividade do cliente em Solicitações de Serviço${todasSolic ? ' (de todas as empresas)' : ' (por enquanto só das treinadas: a leitura das demais ainda não terminou)'}. Matriz e filiais contam como uma empresa só nas treinadas. Sem uso = mais de ${limite} dias. Sem registro = nenhum arquivo nem solicitação do cliente encontrados.${demandaHub ? ' Sem demanda = parada e sem tarefa em nenhum setor no Gestta (segundo o Hub): não entra nos alertas.' : ' Puxe do Hub para saber quais paradas não têm demanda.'}`;
   return `<div class="toolbar"><span class="grow">${base.length} empresa${base.length === 1 ? '' : 's'}</span>
       <div class="seg" role="group" aria-label="Situação">${chip('todas', 'Todas', base.length)}${chip('uso', 'Em uso', cont.uso)}${chip('sem', 'Sem uso', cont.sem)}${chip('semreg', 'Sem registro', cont.semreg)}${cont.novo ? chip('novo', 'Em carência', cont.novo) : ''}${demandaHub ? chip('semdem', 'Sem demanda', cont.semdem) : ''}</div>
@@ -452,7 +459,7 @@ function emDiaHtml() {
 function blockHtml(k) {
   const t = TABS[k], open = state.open[k];
   const f = falta(k), aviso = f ? `<p class="aviso-lendo${f.falhou ? ' falhou' : ''}" role="status">${f.falhou ? 'Sem dados: ' : 'Ainda lendo: '}${esc(f.txt)}${f.falhou ? '' : ' A lista abaixo pode mudar quando terminar.'}</p>` : '';
-  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? padraoNotifHtml() + corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}${k === 'pastas' ? padraoPastasHtml() : ''}</div></section>`;
+  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? padraoNotifHtml() + corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}${k === 'pastas' ? padraoPastasHtml() : ''}</div></section>`;
 }
 
 // Resumo do dia: o que apareceu nas últimas 24 h e quanto cada monitor mudou desde ontem (do histórico; nada novo é lido nem notificado).

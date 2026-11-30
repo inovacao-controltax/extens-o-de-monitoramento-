@@ -113,3 +113,16 @@ test('matriz e filiais são uma empresa só: o Hub e o Onvio podem cadastrar est
   assert.deepEqual(raizDoCnpj('12.ABC.345/01DE-35'), '12ABC345');
   assert.equal(raizDoCnpj(''), '');
 });
+// Josué, 30/11/2026: "ele demorou muito tempo para ler os treinados sem envio"
+test('rapidez: trâmites das treinadas antes dos das outras, e o aviso das treinadas chega antes do fim', async () => {
+  const { f, chamadas } = fakeSolic();
+  const ordem = [];
+  const g = async url => { const r = await f(url); const m = /\/([0-9a-f]{32})\/topics/.exec(url); if (m) ordem.push(m[1]); return r; };
+  let parcial = null, tramitesNoAviso = -1;
+  const r = await lerEnviosPorSolicitacao(g, null, { ...JANELA, precisos: ['20'], onTreinadas: p => { parcial = p; tramitesNoAviso = ordem.length; } });
+  assert.equal(ordem[0], h(4));                                                  // a da treinada (20) primeiro
+  assert.equal(tramitesNoAviso, 1);                                              // o aviso veio logo depois dela, antes das outras
+  assert.equal(parcial.porCodigo[20], '2026-11-19');
+  assert.deepEqual(r.porCodigo, { 10: '2026-11-05', 20: '2026-11-19', 99: '2026-09-01' });   // o resultado final é o mesmo de antes
+  assert.equal(chamadas.filter(u => !/\/topics/.test(u)).length, LISTAS.length);
+});

@@ -168,7 +168,7 @@ export async function rodarSolicitacoes() {
     const cfg = await loadConfig();
     if (cfg.autoLer === false) return;
     const g = (await st().get(CHAVE_SOLIC))[CHAVE_SOLIC], e = (await st().get(CHAVE_SOLIC_ESTADO))[CHAVE_SOLIC_ESTADO], agora = Date.now();
-    if (g && g.escopo === ESCOPO_SOLIC && agora - (g.em || 0) < 3600 * 1000 && g.assinatura === assinaturaTreinadas(cfg.trained)) return;
+    if (g && g.escopo === ESCOPO_SOLIC && g.completo !== false && agora - (g.em || 0) < 3600 * 1000 && g.assinatura === assinaturaTreinadas(cfg.trained)) return;   // a parcial (só as treinadas) não segura: termina a leitura
     if (e && e.estado === 'lendo' && agora - e.em < 5 * 60 * 1000) return;
     if (e && e.estado !== 'lendo' && e.estado !== 'ok' && agora - e.em < 10 * 60 * 1000) return;
     const guardado = (await st().get(CHAVE_CLIENTES))[CHAVE_CLIENTES];
@@ -183,11 +183,18 @@ export async function rodarSolicitacoes() {
     const raizes = raizesParaLer(cfg.trained);
     const precisos = ativos.filter(c => raizes.has(String(c.cnpj).slice(0, 8))).map(c => String(c.codigo));
     const dia = n => new Date(agora - n * 864e5).toISOString().slice(0, 10);
-    const r = await lerEnviosPorSolicitacao(f, null, { desde: dia(730), recorte: dia(cfg.diasSemEnvio || 30), precisos, pausa });
-    const porCnpjDia = {};
-    for (const [cod, d] of Object.entries(r.porCodigo)) { const cnpj = codCnpj[cod]; if (cnpj && d > (porCnpjDia[cnpj] || '')) porCnpjDia[cnpj] = d; }
     const semCodigo = cfg.trained.filter(t => { const rs = raizesParaLer([t]); return !ativos.some(c => rs.has(String(c.cnpj).slice(0, 8))); }).length;
-    await st().set({ [CHAVE_SOLIC]: { em: Date.now(), escopo: ESCOPO_SOLIC, assinatura: assinaturaTreinadas(cfg.trained), porCnpj: porCnpjDia, lidas: r.lidas, tramites: r.tramites, limitada: r.limitada, semAcesso: r.semAcesso, semCodigo } });
+    const gravar = (r, completo) => {
+      const porCnpjDia = {};
+      for (const [cod, d] of Object.entries(r.porCodigo)) { const cnpj = codCnpj[cod]; if (cnpj && d > (porCnpjDia[cnpj] || '')) porCnpjDia[cnpj] = d; }
+      return st().set({ [CHAVE_SOLIC]: { em: Date.now(), escopo: ESCOPO_SOLIC, completo, assinatura: assinaturaTreinadas(cfg.trained), porCnpj: porCnpjDia, lidas: r.lidas, tramites: r.tramites, limitada: r.limitada, semAcesso: r.semAcesso, semCodigo } });
+    };
+    // as treinadas prontas já valem para o bloco "Treinados sem envio" (as outras empresas só servem para "Últimos envios"); se já havia
+    // uma leitura completa e recente, ela fica até a nova terminar (nada de trocar o bom pelo parcial)
+    const onTreinadas = async parcial => { const atual = (await st().get(CHAVE_SOLIC))[CHAVE_SOLIC]; if (!atual || atual.escopo !== ESCOPO_SOLIC || atual.completo === false || atual.assinatura !== assinaturaTreinadas(cfg.trained)) await gravar(parcial, false);
+      await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'lendo', em: Date.now() } }); };     // ainda lendo as outras: renova o aviso para outra aba não começar de novo
+    const r = await lerEnviosPorSolicitacao(f, null, { desde: dia(730), recorte: dia(cfg.diasSemEnvio || 30), precisos, pausa, onTreinadas });
+    await gravar(r, true);
     await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'ok', em: Date.now() } });
   } catch (x) {
     try { await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: x instanceof AuthError ? 'sem_sessao' : 'erro', em: Date.now(), msg: String(x && x.message || x).slice(0, 200) } }); } catch (y) { /* nada */ }
@@ -225,6 +232,10 @@ export async function ciclo(onEstado) {
   try {
     await rodarTreinados();        // a lista do Hub é rápida e o bloco Treinados sem envio depende dela: vem primeiro (0.37.9)
     await rodarNotifs();
+    // sem nenhuma leitura das Solicitações guardada, o bloco "Treinados sem envio" fica em "Lendo…": elas vêm ANTES da leitura das empresas
+    // (que já aparecem pela última coleta e é a mais demorada). Com uma leitura guardada, a ordem de sempre (Josué, 30/11/2026: "demorou muito").
+    const solicGuardada = ((await st().get(CHAVE_SOLIC))[CHAVE_SOLIC] || {}).escopo === ESCOPO_SOLIC;
+    if (!solicGuardada) await rodarSolicitacoes();
     await rodarAgora({ onEstado });
     await rodarSolicitacoes();
     await rodarHistorico();
@@ -240,5 +251,13 @@ export function iniciar({ onEstado, atrasoMs = 2000, cadaMs = 60 * 1000 } = {}) 
   // recomeçar logo em vez de esperar 3 min. O que já foi lido fica.
   // Na saída da página só dá tempo de UMA gravação, sem esperar nada antes: apaga a trava (lendo nesta aba, a trava é desta aba). A próxima
   // página recomeça a leitura e grava o andamento por cima.
-  addEventListener('pagehide', () => { if (!rodando) return; try { st().remove(CHAVE_TRAVA); } catch (e) { /* extensão atualizada */ } });
+  // Mesma ideia para as Solicitações e as notificações: marca a leitura como interrompida (em: 0) para a próxima página recomeçar já,
+  // em vez de esperar 5 min achando que outra aba ainda está lendo.
+  addEventListener('pagehide', () => {
+    try {
+      if (rodando) st().remove(CHAVE_TRAVA);
+      else if (lendoSolic) st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'interrompida', em: 0 } });
+      else if (lendoNotif) st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'interrompida', em: 0 } });
+    } catch (e) { /* extensão atualizada */ }
+  });
 }

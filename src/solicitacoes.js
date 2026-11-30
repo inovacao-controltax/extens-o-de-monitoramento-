@@ -42,12 +42,27 @@ export function ultimaAtividadeDoCliente(topicos, cliGrava) {
  *     dessas solicitações (até 2 por empresa), para ver se foi o CLIENTE que respondeu (lado do trâmite pela situação, como o Control Onvio).
  * Devolve { porCodigo: {codigo: 'AAAA-MM-DD'}, lidas, tramites, limitada, semAcesso: [listas] }.
  */
-export async function lerEnviosPorSolicitacao(fetcher, alvos, { desde, recorte, precisos, pausa, maxPaginas = 80, maxTramites = 600, listas = LISTAS } = {}) {
+/** Roda as tarefas com no máximo `n` ao mesmo tempo (a ordem de chegada não importa aqui). */
+async function emLotes(tarefas, n) {
+  let i = 0; const erros = [];
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(n, tarefas.length)) }, async () => {
+    while (i < tarefas.length) { const k = i++; try { await tarefas[k](); } catch (e) { erros.push(e); } }
+  }));
+  const sessao = erros.find(e => e instanceof AuthError); if (sessao) throw sessao;
+  if (erros.length) throw erros[0];
+}
+
+/*
+ * Rapidez (0.41.2, Josué 30/11/2026: "ele demorou muito tempo para ler os treinados sem envio"): as listas são lidas até 3 ao mesmo tempo
+ * (antes uma por vez), os trâmites das empresas TREINADAS vêm antes dos das outras, também 3 ao mesmo tempo, e `onTreinadas` entrega o
+ * resultado assim que as treinadas terminam, para o bloco "Treinados sem envio" não esperar os trâmites das outras ~1.000 empresas.
+ */
+export async function lerEnviosPorSolicitacao(fetcher, alvos, { desde, recorte, precisos, pausa, maxPaginas = 80, maxTramites = 600, listas = LISTAS, paralelo = 3, onTreinadas } = {}) {
   const exatas = new Set([...(precisos || [])].map(String));        // empresas em que a data tem de ser exata (treinadas): também lê as respostas de solicitações recentes
   const codigos = alvos ? new Set([...alvos].map(String)) : null;
   const por = new Map(); let lidas = 0, tramites = 0, limitada = false; const semAcesso = [];
   if (codigos && !codigos.size) return { porCodigo: {}, lidas, tramites, limitada, semAcesso };
-  for (const L of listas) {
+  await emLotes(listas.map(L => async () => {
     for (let pag = 1; pag <= maxPaginas; pag++) {
       let d;
       try { d = await fetcher(`${API}${L.lista}?itemsPerPage=200&pageIndex=${pag}&orderBy=${encodeURIComponent('lastUpdated desc')}&expand=clientExpanded`); }
@@ -65,25 +80,32 @@ export async function lerEnviosPorSolicitacao(fetcher, alvos, { desde, recorte, 
       if (itens.length < 200 || !ult || (desde && ult < desde)) break;
       if (pausa) await pausa(60);
     }
-  }
+  }), paralelo);
   const porCodigo = {};
   for (const [cod, g] of por) if (g.criada) porCodigo[cod] = g.criada;
   // 2ª camada: só quem ainda não aparece em uso pela abertura e tem solicitação antiga movimentada há pouco
+  // as treinadas (exatas) primeiro; dentro de cada grupo, a movimentada mais recente primeiro
   const pendentes = [...por.entries()].filter(([cod, g]) => g.cand.length && (exatas.has(cod) || !g.criada || !recorte || g.criada < recorte))
-    .sort((x, y) => String(y[1].cand[0].lu).localeCompare(String(x[1].cand[0].lu)));
+    .sort((x, y) => (exatas.has(y[0]) - exatas.has(x[0])) || String(y[1].cand[0].lu).localeCompare(String(x[1].cand[0].lu)));
+  const tarefa = (cod, c) => async () => {
+    try {
+      const d = await fetcher(`${API}${c.L.tramites}/${c.id}/topics?expand=all&itemsPerPage=1000&orderBy=${encodeURIComponent('created asc')}&pageIndex=0`);
+      const u = ultimaAtividadeDoCliente(d, c.L.cliGrava);
+      if (u && (!desde || u >= desde) && u > (porCodigo[cod] || '')) porCodigo[cod] = u;
+    } catch (e) { if (e instanceof AuthError) throw e; /* um trâmite que não abriu não derruba a leitura */ }
+    if (pausa) await pausa(40);
+  };
+  const filas = { treinadas: [], outras: [] };
   for (const [cod, g] of pendentes) {
     for (const c of g.cand.sort((x, y) => String(y.lu).localeCompare(String(x.lu))).slice(0, 2)) {
       if (tramites >= maxTramites) { limitada = true; break; }
-      tramites++;
-      try {
-        const d = await fetcher(`${API}${c.L.tramites}/${c.id}/topics?expand=all&itemsPerPage=1000&orderBy=${encodeURIComponent('created asc')}&pageIndex=0`);
-        const u = ultimaAtividadeDoCliente(d, c.L.cliGrava);
-        if (u && (!desde || u >= desde) && u > (porCodigo[cod] || '')) porCodigo[cod] = u;
-      } catch (e) { if (e instanceof AuthError) throw e; /* um trâmite que não abriu não derruba a leitura */ }
-      if (pausa) await pausa(40);
+      tramites++; (exatas.has(cod) ? filas.treinadas : filas.outras).push(tarefa(cod, c));
     }
     if (limitada) break;
   }
+  await emLotes(filas.treinadas, paralelo);
+  if (onTreinadas) await onTreinadas({ porCodigo: { ...porCodigo }, lidas, tramites: filas.treinadas.length, limitada, semAcesso });
+  await emLotes(filas.outras, paralelo);
   return { porCodigo, lidas, tramites, limitada, semAcesso };
 }
 
