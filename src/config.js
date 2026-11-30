@@ -10,6 +10,7 @@ export const DEFAULT_CONFIG = {
   pastasLixeiraComConteudo: ['zlkx-c'],   // nomes de pasta fora do padrão que podem ir para a lixeira do Onvio mesmo com conteúdo (a zlkx-c é do Josué); os demais, só vazios
   empresaModelo: '9999',   // código no Onvio da empresa com o padrão correto de pastas (EMPRESA EXEMPLO SIMPLES NACIONAL LTDA): as pastas dela são o padrão
   diasSemEnvio: 90,   // Josué, 26/11/2026: o alerta padrão é de 90 dias (era 30)
+  carenciaTreinoDias: 30,   // Josué, 30/11/2026: treinada há menos de 30 dias e sem usar o portal ainda está em carência; passados os 30 dias sem uso, registra
   autoLer: true,      // ler o Onvio sozinho, em segundo plano, quando os dados têm mais de horasAuto
   horasAuto: 6,
   gesttaCampo: '',    // caminho do campo "recebe notificação de tarefa nova" no cadastro do funcionário (vazio = detectar)
