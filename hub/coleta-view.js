@@ -19,6 +19,7 @@ export async function renderColeta(root, { toast, onChanged }) {
       <div class="field" id="f-lim"><label for="lim">Empresas nesta coleta</label>
         <input id="lim" class="num" type="number" min="0" value="20" inputmode="numeric"><span class="hint">0 = todas as empresas ativas (pode levar vários minutos). Comece com poucas para conferir.</span></div>
       <label class="chk"><input type="checkbox" id="auto"> Ler o Onvio sozinho, em segundo plano, quando os dados têm mais de 6 h (sem precisar clicar)</label>
+      <label class="chk"><input type="checkbox" id="porTras"> Abrir o Onvio e o Gestta numa aba por trás quando a extensão precisar e eles não estiverem abertos (você continua na tela da extensão)</label>
       <div class="row"><button class="btn" id="testar" type="button">Testar leitura</button><button class="btn" id="autoria" type="button" title="Mostra, numa amostra de empresas, quem a extensão acha que enviou cada arquivo (cliente ou escritório) e se isso bate com a lista de funcionários">Conferir autoria</button><button class="btn btn-primary" id="coletar" type="button">Coletar agora</button><button class="btn btn-ghost" id="parar" type="button" hidden>Parar</button></div>
       <div id="prog" hidden><progress id="bar" max="1" value="0"></progress><span id="progtxt" class="note-txt"></span></div></section>
     <section class="card"><h2>Dados coletados</h2><div id="dados"></div></section>
@@ -44,7 +45,7 @@ export async function renderColeta(root, { toast, onChanged }) {
   const $ = s => root.querySelector(s);
 
   async function aba() {
-    try { const t = await abaOnvio(); $('#aba').innerHTML = t ? '<span class="badge s-ok">Aba do Onvio encontrada</span>' : '<span class="badge s-warn">Nenhuma aba do Onvio aberta</span> Abra https://onvio.com.br e faça login.'; }
+    try { const t = await abaOnvio(); $('#aba').innerHTML = t ? '<span class="badge s-ok">Aba do Onvio encontrada</span>' : '<span class="badge s-warn">Nenhuma aba do Onvio aberta</span> A extensão abre o Onvio por trás quando precisar (você só precisa estar logado).'; }
     catch (e) { $('#aba').textContent = 'Não foi possível procurar a aba do Onvio.'; }
   }
   // Quanto a última leitura completa levou e como o Onvio respondeu (para afinar a velocidade com dados reais; só números e nomes de rota).
@@ -104,10 +105,11 @@ export async function renderColeta(root, { toast, onChanged }) {
       toast(r.qualidade.interrompida ? 'Coleta interrompida, dados parciais guardados' : `Coleta concluída: ${r.qualidade.lidas} empresas`, r.qualidade.interrompida ? 'warn' : 'ok');
     } catch (e) { falha(e); } finally { ocupado(false); $('#prog').hidden = true; aba(); }
   });
-  const cfg0 = await loadConfig(); $('#auto').checked = cfg0.autoLer !== false;
+  const cfg0 = await loadConfig(); $('#auto').checked = cfg0.autoLer !== false; $('#porTras').checked = cfg0.abasPorTras !== false;
+  $('#porTras').addEventListener('change', async e => { const c = await loadConfig(); c.abasPorTras = e.target.checked; const r = await saveConfig(c); toast(r.ok ? (c.abasPorTras ? 'Vai abrir o Onvio e o Gestta por trás quando precisar' : 'Abrir por trás desligado') : 'Não foi possível salvar', r.ok ? 'ok' : 'warn'); });
   $('#auto').addEventListener('change', async e => { const c = await loadConfig(); c.autoLer = e.target.checked; const r = await saveConfig(c); toast(r.ok ? (c.autoLer ? 'Vai ler o Onvio sozinho' : 'Leitura automática desligada') : 'Não foi possível salvar', r.ok ? 'ok' : 'warn'); });
   // ---------- Gestta ----------
-  async function abaG() { try { const t = await abaGestta(); $('#abaG').innerHTML = t ? '<span class="badge s-ok">Aba do Gestta encontrada</span>' : '<span class="badge s-warn">Nenhuma aba do Gestta aberta</span> Abra https://app.gestta.com.br e faça login: a leitura é automática.'; } catch (e) { $('#abaG').textContent = ''; } }
+  async function abaG() { try { const t = await abaGestta(); $('#abaG').innerHTML = t ? '<span class="badge s-ok">Aba do Gestta encontrada</span>' : '<span class="badge s-warn">Nenhuma aba do Gestta aberta</span> A extensão abre o Gestta por trás quando precisar (você só precisa estar logado).'; } catch (e) { $('#abaG').textContent = ''; } }
   async function dadosG() {
     let g = null, e = null;
     try { const r = await chrome.storage.local.get(['monitor-gestta', 'monitor-gestta-estado']); g = r['monitor-gestta']; e = r['monitor-gestta-estado']; } catch (x) { /* fora da extensão */ }

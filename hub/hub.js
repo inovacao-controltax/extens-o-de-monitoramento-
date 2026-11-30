@@ -17,6 +17,7 @@ import { corpoDoPadrao, corrigirNotificacoes, desfazerNotificacoes, MOTIVOS_NOTI
 import { tirarPermissao, devolverPermissao, MOTIVOS_PERM } from '../src/gestta-permissao.js';
 import { criarLeitorGestta, criarEscritorGestta } from '../src/gestta-tab.js';
 import { lerPermissoes, mesclarPermissoes } from '../src/gestta-reader.js';
+import { garantirAba, avisoAba } from '../src/abas.js';
 import { CHAVE_HIST, naoVistas, marcarVistas, evolucao, paraCsv, resumoDoDia } from '../src/historico.js';
 
 const $ = id => document.getElementById(id);
@@ -320,6 +321,22 @@ function falta(k) {
   if (real().lendo && !snapCompleto) return { txt: 'Lendo as empresas do Onvio…' };
   return null;
 }
+// Abas por trás (0.43.0, Josué 30/11/2026: "transitar entre o Onvio e o Gestta livremente, sem sair da tela da extensão"): ao abrir o
+// painel, o sistema que não estiver aberto é aberto numa aba por trás, para as leituras automáticas dele rodarem. Uma vez a cada 30 min
+// por sistema (se a pessoa fechar a aba, ela não volta logo em seguida; uma correção que precise dela abre de novo na hora).
+async function abrirAbasPorTras() {
+  try {
+    const c = await loadConfig(); if (c.abasPorTras === false) return;
+    const ss = chrome.storage.session;
+    for (const sis of ['onvio', 'gestta']) {
+      const k = `aba-auto-${sis}`, ult = ss ? (await ss.get(k))[k] : 0;
+      if (ult && Date.now() - ult < 30 * 60 * 1000) continue;
+      if (ss) await ss.set({ [k]: Date.now() });
+      const r = await garantirAba(sis), msg = avisoAba(sis, r);
+      if (msg) toast(msg, r.login || r.erro ? 'warn' : 'ok');
+    }
+  } catch (e) { /* fora da extensão ou sem permissão de abas */ }
+}
 // Lê as permissões no Gestta agora (aba aberta e o botão "Ler agora"): sem contar tarefas, só o cadastro de cada um. Ao abrir a aba, só se a
 // última leitura tem mais de 30 s; nunca enquanto uma correção está andando.
 let lendoPerm = false;
@@ -351,7 +368,7 @@ function faltaPermissoes() {
     if (rodando) return { txt: e.msg || 'Lendo os funcionários do Gestta…' };
     if (e && e.estado === 'sem_acesso') return { txt: 'O seu usuário do Gestta não vê o cadastro dos funcionários: entre no Gestta com um administrador.', falhou: true };
     if (e && (e.estado === 'erro' || e.estado === 'sem_sessao')) return { txt: `Não deu para ler o Gestta${e.msg ? ': ' + e.msg : ''}. Tenta de novo sozinho.`, falhou: true };
-    return gsnap ? { txt: 'Lendo as permissões no Gestta…' } : { txt: 'Abra o Gestta (app.gestta.com.br) logado: a leitura das permissões é automática.', falhou: true };
+    return gsnap ? { txt: 'Lendo as permissões no Gestta…' } : { txt: 'Abrindo o Gestta por trás para ler as permissões (precisa estar logado no Gestta).', falhou: true };
   }
   if (!gsnap.permissao) return { txt: 'Não identifiquei a permissão no Gestta: escolha em Coleta do Onvio › Gestta.', falhou: true };
   return null;
@@ -1065,4 +1082,5 @@ try {
   chrome.storage.local.get(['monitor-gestta', 'monitor-gestta-estado']).then(r => { gsnap = r['monitor-gestta'] || null; gestado = r['monitor-gestta-estado'] || null; recompute(); renderSuave(); });
   chrome.storage.local.get(['monitor-notificacoes', 'monitor-notificacoes-estado', 'monitor-solicitacoes', CHAVE_DEMANDA, 'monitor-pastas-modelo', 'monitor-correcoes', 'monitor-correcoes-pastas', 'monitor-correcoes-notif', 'monitor-correcoes-perm', 'monitor-url-notif2', 'monitor-hub-estado', 'monitor-solicitacoes-estado', CHAVE_HIST]).then(r => { lerUrlNotif(r['monitor-url-notif2']); hubEst = r['monitor-hub-estado'] || null; solicEst = r['monitor-solicitacoes-estado'] || null; extrasProntos = true; correcoesNotif = r['monitor-correcoes-notif'] || { rodadas: [] }; correcoesPerm = r['monitor-correcoes-perm'] || { rodadas: [] }; correcoesPastas = r['monitor-correcoes-pastas'] || { rodadas: [] }; correcoes = r['monitor-correcoes'] || { rodadas: [] }; demandaHub = r[CHAVE_DEMANDA] || null; pastasModelo = r['monitor-pastas-modelo'] || null; hist = r[CHAVE_HIST] || null; sino(); ssnap = r['monitor-solicitacoes'] || null; nsnap = r['monitor-notificacoes'] || null; nestado = r['monitor-notificacoes-estado'] || null; recompute(); renderNav(); render(false); });
   chrome.storage.local.get('monitor-coleta-estado').then(r => { andamento = r['monitor-coleta-estado'] || null; if (andamento) { recompute(); renderSuave(); } });
+  setTimeout(abrirAbasPorTras, 2500);      // depois do primeiro desenho: o painel aparece primeiro
 } catch (e) { /* fora da extensão */ }
