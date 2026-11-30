@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alvoSeguro, comoNavegar, casaTexto, pedidoValeAqui, urlDoOnvio, voltaDaUrl, voltaSegura, VALIDADE_VER_MS, PORTAL_INICIO, ehPortal, ehMenuConfig, ehMenuNotif, ehPagina404, ehCampoBusca, casaNome, partesEmComum, partesDoNome, paginaDe, ehIrAPagina, ehBotaoIr, secaoNotif, viaNotif, padraoSeguro, OPCOES_PADRAO } from '../src/ver-portal.js';
+import { alvoSeguro, comoNavegar, casaTexto, pedidoValeAqui, urlDoOnvio, voltaDaUrl, voltaSegura, VALIDADE_VER_MS, PORTAL_INICIO, ehPortal, ehMenuConfig, ehMenuNotif, ehPagina404, ehCampoBusca, casaNome, partesEmComum, partesDoNome, paginaDe, ehIrAPagina, ehBotaoIr, secaoNotif, viaNotif, padraoSeguro, OPCOES_PADRAO, ehMenuGerenciar, ehItemRenomear, ehCancelar, nomeParaCampo } from '../src/ver-portal.js';
 
 test('"ver no portal": só endereço do Onvio do escritório', () => {
   assert.equal(urlDoOnvio('/staff/#/documents/folders/F3'), 'https://onvio.com.br/staff/#/documents/folders/F3');
@@ -134,4 +134,19 @@ test('"ver no portal" das notificações: a tela do analista e as 12 opções do
   assert.equal('outro' in padraoSeguro({ ...p, outro: true }), false);
   assert.equal(alvoSeguro({ k: 'notificacoes', padrao: p }).padrao.newTicketSystem, true);
   assert.equal(alvoSeguro({ k: 'pastas', padrao: p }).padrao, null, 'padrão só nas notificações');
+});
+
+test('"corrigir e ver rascunho": o renomear da tela do Onvio', () => {
+  assert.equal(ehMenuGerenciar('Gerenciar ▾'), true);
+  assert.equal(ehMenuGerenciar('Gerenciar'), true);
+  assert.equal(ehMenuGerenciar('Gerenciar usuários'), false);
+  assert.equal(ehItemRenomear('Renomear'), true);
+  assert.equal(ehItemRenomear('Editar nome'), true);
+  assert.equal(ehItemRenomear('Renomear em lote nos arquivos do cliente selecionados'), false);
+  assert.equal(ehCancelar('Cancelar'), true);
+  assert.equal(nomeParaCampo('2026-10 Folha', '2026-10 Folha.pdf', '10-2026 Folha.pdf'), '10-2026 Folha', 'o campo mostra o nome sem a extensão');
+  assert.equal(nomeParaCampo('2026-10 Folha.pdf', '2026-10 Folha.pdf', '10-2026 Folha.pdf'), '10-2026 Folha.pdf', 'o campo mostra o nome inteiro');
+  assert.equal(nomeParaCampo('', 'x.zip', '09-2026 x.zip'), '09-2026 x.zip');
+  assert.equal(alvoSeguro({ k: 'nomenclatura', rascunho: { atual: 'a.pdf', novo: '10-2026 a.pdf' } }).rascunho.novo, '10-2026 a.pdf');
+  assert.equal(alvoSeguro({ k: 'pastas', rascunho: { novo: 'x' } }).rascunho, null);
 });

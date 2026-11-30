@@ -457,7 +457,13 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   const primeira = !soUm && primeiraCorrecao(), itens = (primeira ? prontas.slice(0, 1) : prontas.slice(0, MAX_RODADA));
   // cada arquivo com a empresa, o CNPJ e a pasta, para dar para achar no Onvio e conferir
   const amostra = itens.slice(0, 8).map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}`).join('\n\n');
-  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
+  // um arquivo só: "Corrigir e ver rascunho" (Josué, 30/11/2026): leva ao Onvio, com o renomear aberto e o nome novo digitado, sem gravar
+  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Corrigir e ver rascunho' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
+  if (okc === 'extra') {          // rascunho: o Onvio abre o renomear com o nome novo digitado; nada é gravado
+    const l = itens[0], ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
+    verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' });
+    return verNoPortal(ch);
+  }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);

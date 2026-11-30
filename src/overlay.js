@@ -37,7 +37,15 @@
     iframe{width:100%;height:100%;border:0;display:block;background:#fff}
     #av{position:absolute;top:0;left:0;right:0;z-index:2;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:14px 16px;background:#7A1F12;color:#fff;font:600 14px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35)}
     #vp{pointer-events:auto;position:fixed;right:16px;bottom:16px;width:min(340px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;background:#fff;color:#101820;border:1px solid #C9D3DC;border-top:3px solid #3C659B;border-radius:8px;box-shadow:0 8px 24px rgba(16,24,32,.24),0 2px 6px rgba(16,24,32,.14);font:13px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;padding:10px 12px 12px}
-    #vp[hidden],#hl[hidden]{display:none}
+    #vp[hidden],#hl[hidden],#cv[hidden]{display:none}
+    #cv{pointer-events:auto;position:fixed;inset:0;background:#0B1015;color:#E8EDF2;display:grid;place-items:center;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+    #cv .cvi{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:460px;padding:24px;text-align:center}
+    #cv b{font-size:17px} #cv p{margin:0;color:#AAB7C2;min-height:2.8em}
+    #cv .cvs{width:34px;height:34px;border-radius:50%;border:3px solid rgba(140,198,236,.25);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
+    @keyframes cvg{to{transform:rotate(360deg)}}
+    @media (prefers-reduced-motion:reduce){#cv .cvs{animation:none;border-color:#8CC6EC}}
+    #cv button{margin-top:6px;font:600 13px system-ui,sans-serif;height:34px;padding:0 14px;border-radius:4px;border:1px solid #3a4a58;background:transparent;color:#E8EDF2;cursor:pointer}
+    #cv button:hover{background:#1E2831} #cv button:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
     #vp.cima{bottom:auto;top:16px}
     #vp .top{display:flex;align-items:center;gap:8px}
     #vp .eti{display:inline-flex;align-items:center;gap:5px;color:#3C659B;font-weight:700;font-size:11.5px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
@@ -62,9 +70,10 @@
   </style>
   <button id="b" type="button" aria-label="Abrir o Hub de Monitoramento" title="Hub de Monitoramento (Alt+Shift+M)"><span class="mk"><img alt="" src="${chrome.runtime.getURL('hub/logo.svg')}"><span id="n" hidden></span></span><span class="tx"><b>Monitoramento</b><small id="bs">Portal do Cliente</small></span></button>
   <div id="v" hidden role="dialog" aria-modal="true" aria-label="Hub de Monitoramento do Portal"><div id="av" hidden role="alert"><span id="avt"></span><button type="button" id="avr">Recarregar a página</button><button type="button" id="avf" class="s">Fechar</button></div></div>
+  <div id="cv" hidden role="status" aria-live="polite"><div class="cvi"><div class="cvs" aria-hidden="true"></div><b>Preparando a tela no Onvio</b><p id="cvt"></p><button type="button" id="cvb">Mostrar o Onvio agora</button></div></div>
   <div id="hl" hidden></div><section id="vp" hidden aria-label="Vendo no portal"></section>`;
   document.documentElement.appendChild(host);
-  const b = root.getElementById('b'), v = root.getElementById('v'), nBadge = root.getElementById('n'), av = root.getElementById('av'), vp = root.getElementById('vp'), hl = root.getElementById('hl');
+  const b = root.getElementById('b'), v = root.getElementById('v'), nBadge = root.getElementById('n'), av = root.getElementById('av'), vp = root.getElementById('vp'), hl = root.getElementById('hl'), cv = root.getElementById('cv'), cvt = root.getElementById('cvt');
   let frame = null, ultimoBatimento = 0, abertoEm = 0, vigia = null;
   // Depois de a extensão ser atualizada ou recarregada com esta página aberta, este script fica "órfão": o endereço do painel deixa de existir
   // e o Chrome mostra "Este arquivo pode ter sido movido, editado ou excluído". Em vez disso, avisa e oferece recarregar a página.
@@ -154,13 +163,25 @@
   const OLHO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
   function esconderBarra(guardado = true) {
     if (laco) { clearInterval(laco); laco = null; }
-    barra = null; vp.hidden = true; hl.hidden = true; vp.innerHTML = ''; limparMarcas();
+    barra = null; vp.hidden = true; hl.hidden = true; vp.innerHTML = ''; limparMarcas(); liberarCobertura();
     if (v.hidden) b.hidden = false;
     if (guardado && ver) { try { chrome.storage.local.remove(ver.CHAVE_VER); } catch (e) { /* extensão atualizada */ } }
   }
   // Achado o item (ou desistindo de procurar), o pedido guardado para depois da recarga acaba: outras páginas não mostram o quadro de novo.
   function consumirPedido() { if (!ver || !barra || barra.consumido) return; barra.consumido = true; try { chrome.storage.local.remove(ver.CHAVE_VER); } catch (e) { /* extensão atualizada */ } }
+  // Tela de espera por cima do Onvio (Josué, 30/11/2026: "a extensão só vai sair quando o Onvio de baixo estiver com a tela nas configurações,
+  // mas sem ter enviado"): enquanto a camada prepara o rascunho (recarrega, vai ao item, abre o renomear ou a tela do analista, já no padrão),
+  // esta tela cobre o Onvio e mostra o passo; sai quando está pronto, quando algo falha (aí o quadro diz o quê), em 75 s ou pelo botão.
+  let tCobertura = null;
+  function mostrarCobertura(texto) {
+    cv.hidden = false; cvt.textContent = texto || ''; b.hidden = true;
+    clearTimeout(tCobertura); tCobertura = setTimeout(liberarCobertura, 75000);
+  }
+  function liberarCobertura() { clearTimeout(tCobertura); if (!cv.hidden) { cv.hidden = true; if (v.hidden && vp.hidden) b.hidden = false; } }
+  root.getElementById('cvb').addEventListener('click', e => { if (e.isTrusted) liberarCobertura(); });
   function estadoBusca(cls, texto) {
+    if (cls === 'no' || (cls === 'ok' && !(barra && barra.preparando))) liberarCobertura();
+    else if (!cv.hidden) cvt.textContent = texto;
     if (cls === 'ok' || cls === 'no') consumirPedido();
     if (cls === 'no') setTimeout(() => mostrarDiagnostico(), 0);      // não achou: oferece copiar o que viu
     const st = vp.querySelector('.st'); if (!st) return;
@@ -252,7 +273,8 @@
     if (barra.paginando && !barra.el) return;          // percorrendo as páginas da lista: o estado é dela
     if (barra.el && a.k === 'notificacoes' && barra.nota === 1) estadoBusca('no', `Não achei exatamente ${a.destaque}. Em destaque o mais parecido: "${textoEl(barra.el).slice(0, 60)}". Confira antes de corrigir.`);
     else if (barra.el && a.k === 'notificacoes' && a.roteiro === 'notif' && !barra.abriu) { barra.abriu = true; abrirTelaDaPessoa(); }
-    else if (barra.el && !barra.telaPessoa) estadoBusca('ok', barra.pagina ? `Em destaque na página ${barra.pagina} da lista (contorno azul).` : 'Em destaque na tela (contorno azul).');
+    else if (barra.el && a.k === 'nomenclatura' && a.rascunho && !barra.abriuRasc) { barra.abriuRasc = true; abrirRascunho(); }
+    else if (barra.el && !barra.telaPessoa && !barra.rascunho) estadoBusca('ok', barra.pagina ? `Em destaque na página ${barra.pagina} da lista (contorno azul).` : 'Em destaque na tela (contorno azul).');
     else if (Date.now() - barra.t0 > 20000) {
       // desistiu: para de varrer a tela (varrer sem parar deixava a leitura do Onvio lenta) e diz o que viu
       if (laco) { clearInterval(laco); laco = null; }
@@ -275,6 +297,7 @@
       `Situação: ${(vp.querySelector('.st') || {}).textContent || ''}`,
       `Paginação: ${pag ? `página ${pag.atual} de ${pag.total}` : 'não achada'} · Ir a página: ${ir ? `${desc(ir.campo)} + ${desc(ir.botao)}` : 'não achado'} · próxima: ${desc(prox)}`,
       barra.diagPag ? `Troca de página: ${JSON.stringify(barra.diagPag)}` : '',
+      barra.diagRasc ? `Rascunho do renomear: ${JSON.stringify(barra.diagRasc)}` : '',
       barra.diagForm ? `Tela do analista: ${JSON.stringify(barra.diagForm)}` : '',
       `Campo de busca: ${desc(busca)} · linhas de tabela visíveis: ${linhas.length} · componentes: ${vistos.sombras} · quadros: ${vistos.quadros}`,
       `Amostra da lista: ${amostra.map(x => '"' + x + '"').join(' | ') || '—'}`,
@@ -329,6 +352,7 @@
       const acao = x.dataset.a, a = barra && barra.alvo; if (!a) return;
       if (acao === 'ficar') return esconderBarra();
       if (barra.telaPessoa) fecharTelaPessoa();          // "Cancelar" na tela do analista (nunca "Salvar")
+      if (barra.telaRascunho) fecharRascunho();          // "Cancelar" no renomear do Onvio (nunca confirma)
       abrir({ k: a.k, id: a.id, corrigir: acao === 'corrigir' });
     }));
     setTimeout(() => { const p = vp.querySelector('button.p') || vp.querySelector('[data-a="voltar"]'); try { p && p.focus({ preventScroll: true }); } catch (e) { /* sem foco */ } }, 50);
@@ -431,7 +455,7 @@
     for (let t = 0; t < 30 && ativo() && !titulo; t++) { await esperaMs(300); titulo = acharTituloPessoa(a.destaque); }
     if (!ativo()) return;
     barra.telaPessoa = true; barra.el = titulo; posicionar(); laco = setInterval(posicionar, 700);
-    if (a.padrao && titulo) { await esperaMs(500); if (!ativo()) return; return mostrarNoPadrao(a); }
+    if (a.padrao && titulo) { await esperaMs(500); if (!ativo()) return; barra.preparando = true; return mostrarNoPadrao(a); }
     estadoBusca('ok', titulo ? `Aberta a tela de notificações de ${a.destaque}, como está hoje no Onvio. Confira e volte para colocar no padrão.` : `Cliquei no lápis de ${a.destaque}. Confira a tela e volte para colocar no padrão.`);
   }
   // ---- A tela do analista já no padrão (0.37.14; Josué, 30/11/2026: "quando eu clicar em ver no portal as configurações devem estar
@@ -510,10 +534,56 @@
     barra.diagForm = { linhas: linhas.length, trocadas, naoLidas, errado, pares: linhas.filter(l => l.todos || l.somente).length };
     posicionar();
     if (!linhas.length || naoLidas === linhas.length) {
+      barra.preparando = false;
       estadoBusca('no', `Aberta a tela de ${a.destaque}, mas não consegui preparar as opções no padrão (não li as caixas desta tela). Confira e volte para colocar no padrão. Nada foi gravado.`);
       return;
     }
+    barra.preparando = false;
     estadoBusca('ok', `Na tela já está como vai ficar (o padrão${a.modelo ? ` de ${a.modelo}` : ''}): ${trocadas ? `${trocadas} ${trocadas === 1 ? 'linha trocada' : 'linhas trocadas'}, com contorno laranja` : 'já estava igual'}${errado ? `; ${errado} não aceitou a troca` : ''}. Nada foi gravado: volte e coloque no padrão (a extensão grava e fecha esta tela sem salvar) ou clique em SALVAR aqui no Onvio.`);
+  }
+  // ---- Rascunho do renomear (0.39.0; Josué, 30/11/2026: "corrigir e ver rascunho… a tela do Onvio com as modificações feitas, sem ter enviado") ----
+  // Segue o caminho da própria tela de Documentos: marca o arquivo na lista, abre Gerenciar › Renomear e digita o nome novo no campo.
+  // Só navegação e preenchimento: NUNCA aperta o botão que confirma (OK/Salvar); a gravação é do botão do próprio Onvio ou da extensão
+  // (Voltar e corrigir). Cada passo que não achar vira uma mensagem com o que viu (Copiar diagnóstico).
+  const ateMs = async (fn, ms, ativo) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!ativo()) return null; const x = fn(); if (x) return x; await esperaMs(250); } return null; };
+  const textosCurtos = (max = 14) => { const out = []; for (const n of textos(8000)) { const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim(); if (t && t.length <= 30 && n.parentElement && visivelEl(n.parentElement) && !out.includes(t)) out.push(t); if (out.length >= max) break; } return out; };
+  async function abrirRascunho() {
+    const a = barra.alvo, gen = barra.gen, ativo = () => !!barra && barra.alvo === a && barra.gen === gen;
+    barra.preparando = true; barra.rascunho = true;
+    if (laco) { clearInterval(laco); laco = null; }
+    const d = barra.diagRasc = { caixa: false, gerenciar: false, renomear: false, campo: false, itens: [] };
+    const falha = txt => { if (!barra) return; barra.preparando = false; laco = setInterval(posicionar, 700); estadoBusca('no', `${txt} Nada foi gravado. Faça o renomear à mão ou volte e corrija pela extensão.`); };
+    estadoBusca('', 'Selecionando o arquivo na lista…');
+    const linha = barra.el, cx = [...linha.querySelectorAll(CAIXA)].find(visivelEl) || null;
+    d.caixa = !!cx;
+    if (cx && estadoCaixa(cx) !== true) { clicarCaixa(cx); barra.caixaMarcada = cx; await esperaMs(500); }
+    if (!ativo()) return;
+    estadoBusca('', 'Abrindo Gerenciar…');
+    const ger = acharItem(ver.ehMenuGerenciar); d.gerenciar = !!ger;
+    if (!ger) return falha('Achei o arquivo, mas não achei o menu Gerenciar.');
+    clicarNavegacao(ger); await esperaMs(600); if (!ativo()) return;
+    d.itens = textosCurtos(16);
+    estadoBusca('', 'Abrindo Renomear…');
+    const item = await ateMs(() => acharItem(ver.ehItemRenomear), 3000, ativo); d.renomear = !!item;
+    if (!ativo()) return;
+    if (!item) return falha('Abri Gerenciar, mas não achei a opção Renomear.');
+    clicarNavegacao(item);
+    const atualSemExt = a.rascunho.atual.replace(/\.[a-z0-9]{1,5}$/i, '');
+    const campo = await ateMs(() => [...elementos()].find(e => e.tagName === 'INPUT' && visivelEl(e) && !e.disabled && /^(text|)$/i.test(e.getAttribute('type') || '') && (ver.normalizar(e.value) === ver.normalizar(a.rascunho.atual) || ver.normalizar(e.value) === ver.normalizar(atualSemExt))), 6000, ativo);
+    d.campo = !!campo;
+    if (!ativo()) return;
+    if (!campo) return falha('Abri Renomear, mas não achei o campo do nome.');
+    const novo = ver.nomeParaCampo(campo.value, a.rascunho.atual, a.rascunho.novo), vv = campo.ownerDocument.defaultView || window;
+    campo.focus(); Object.getOwnPropertyDescriptor(vv.HTMLInputElement.prototype, 'value').set.call(campo, novo);
+    campo.dispatchEvent(new vv.Event('input', { bubbles: true, composed: true })); campo.dispatchEvent(new vv.Event('change', { bubbles: true }));
+    limparMarcas(); marcar(campo); barra.telaRascunho = true; barra.preparando = false;
+    laco = setInterval(posicionar, 700); posicionar();
+    estadoBusca('ok', `Rascunho pronto: o nome novo (${novo}) já está digitado na tela de renomear do Onvio, com contorno laranja. Nada foi gravado. Para gravar, confirme no próprio Onvio ou volte e corrija pela extensão.`);
+  }
+  // Voltar: cancela o renomear do Onvio (nunca confirma) e desmarca o arquivo que a camada marcou
+  function fecharRascunho() {
+    const c = acharItem(ver.ehCancelar); if (c) clicarNavegacao(c);
+    if (barra && barra.caixaMarcada && barra.caixaMarcada.isConnected && estadoCaixa(barra.caixaMarcada) === true) setTimeout(() => { try { clicarCaixa(barra.caixaMarcada); } catch (e) { /* tela mudou */ } }, 600);
   }
   function fecharTelaPessoa() {
     const c = acharItem(t => /^cancelar$/i.test(t.trim()));
@@ -699,6 +769,7 @@
     if (!vivo()) return avisarOrfao();
     if (!ver) { try { ver = await import(chrome.runtime.getURL('src/ver-portal.js')); } catch (e) { return; } }
     const alvo = ver.alvoSeguro(bruto); if (!alvo) return;
+    if (alvo.padrao || alvo.rascunho) mostrarCobertura('Abrindo o Onvio…');      // a camada só sai quando a tela de baixo estiver pronta
     fechar();
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
@@ -717,7 +788,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) mostrarBarra(a); }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { if (a.padrao || a.rascunho) mostrarCobertura('Procurando o item no Onvio…'); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
