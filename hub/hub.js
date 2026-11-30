@@ -592,9 +592,16 @@ async function corrigirNotifAgora(botao, soContato = null) {
     try { await chrome.storage.local.set({ 'monitor-correcoes-notif': correcoesNotif }); } catch (e) { /* só o registro */ }
     await aplicarNotifNaLeitura(r.feitos.map(f => ({ contato: f.contato })), alvo, false);
   }
+  // quem a conferência achou já no padrão (ex.: a pessoa salvou direto no Onvio depois do Ver no portal) sai da lista: a leitura guardada era de antes
+  const jaNoPadrao = r.falhas.filter(f => f.motivo === 'ja-no-padrao');
+  if (jaNoPadrao.length) await aplicarNotifNaLeitura(jaNoPadrao.map(f => ({ contato: f.contato })), alvo, false);
+  if (!r.feitos.length && jaNoPadrao.length && jaNoPadrao.length === r.falhas.length) {
+    toast(`${jaNoPadrao.length === 1 ? itens[0].nome + ' já estava' : jaNoPadrao.length + ' funcionários já estavam'} no padrão no Onvio (conferi agora). Tirei da lista.`);
+    recompute(); renderNav(); render(false); return;
+  }
   const motivo = r.falhas.length ? ` ${r.falhas.length} não alterado${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_NOTIF[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
   toast(`${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'} no padrão.${r.parou === 'sem-permissao' ? ' O Onvio recusou por falta de permissão: parei.' : r.parou === 'erros' ? ' Parei depois de 3 erros seguidos.' : ''}${motivo}${primeira && r.feitos.length ? ` Confira no Onvio as notificações de ${itens[0].nome}. Se estiver certo, clique de novo para os demais.` : ''}`, r.feitos.length ? 'ok' : 'warn');
-  recompute(); render(false);
+  recompute(); renderNav(); render(false);
 }
 async function desfazerNotifAgora() {
   const rod = ultimaNotif(); if (!rod) return;
