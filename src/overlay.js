@@ -40,10 +40,10 @@
     #vp[hidden],#hl[hidden],#cv[hidden]{display:none}
     /* aviso de "carregando" no topo da extensão enquanto ela prepara a tela do Onvio por baixo (Josué, 30/11/2026: "a extensão fica aberta enquanto
        mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
-    /* na posição de antes (ao lado do título), só menor (Josué, 30/11/2026: "deixe a barra onde estava, só mude o tamanho dela"); em tela de até
+    /* colado nos setores, à esquerda deles (Josué, 30/11/2026: "ainda está tampando, chegue ele mais pra perto dos setores"): os setores ficam a ~1070 px do lado direito da tela, então o aviso termina 1080 px da direita, longe do título e do subtítulo; em tela de até
        1800 px desce para baixo do cabeçalho, à esquerda, para não cobrir os setores */
-    #cv{pointer-events:auto;position:fixed;top:20px;left:400px;display:flex;align-items:center;gap:8px;max-width:230px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
-    @media (max-width:1800px){#cv{top:78px;left:90px}}
+    #cv{pointer-events:auto;position:fixed;top:20px;right:1080px;display:flex;align-items:center;gap:8px;max-width:230px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
+    @media (max-width:1800px){#cv{top:78px;left:90px;right:auto}}
     #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     #cv .cvs{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
