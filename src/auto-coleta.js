@@ -63,8 +63,8 @@ function medidorDaAba() {
  * Enquanto lê, a página segura uma "trava" do navegador (Web Locks): o Chrome não congela nem descarta uma aba que segura uma trava,
  * e a leitura não para quando a aba do Onvio fica em segundo plano (a economia de energia congela abas escondidas).
  */
-function segurarAba(fn) {
-  try { if (navigator.locks && navigator.locks.request) return navigator.locks.request('controlmon-leitura-' + idAba, () => fn()); } catch (e) { /* sem Web Locks */ }
+function segurarAba(fn, nome = 'leitura') {
+  try { if (navigator.locks && navigator.locks.request) return navigator.locks.request(`controlmon-${nome}-` + idAba, () => fn()); } catch (e) { /* sem Web Locks */ }
   return fn();
 }
 /** Leitura completa (ao vivo). */
@@ -193,7 +193,8 @@ export async function rodarSolicitacoes() {
     // uma leitura completa e recente, ela fica até a nova terminar (nada de trocar o bom pelo parcial)
     const onTreinadas = async parcial => { const atual = (await st().get(CHAVE_SOLIC))[CHAVE_SOLIC]; if (!atual || atual.escopo !== ESCOPO_SOLIC || atual.completo === false || atual.assinatura !== assinaturaTreinadas(cfg.trained)) await gravar(parcial, false);
       await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'lendo', em: Date.now() } }); };     // ainda lendo as outras: renova o aviso para outra aba não começar de novo
-    const r = await lerEnviosPorSolicitacao(f, null, { desde: dia(730), recorte: dia(cfg.diasSemEnvio || 30), precisos, pausa, onTreinadas });
+    // em paralelo com a leitura das empresas (0.43.2): enquanto ela roda, 1 chamada por vez para não pesar no Onvio; sozinha, 3
+    const r = await segurarAba(() => lerEnviosPorSolicitacao(f, null, { desde: dia(730), recorte: dia(cfg.diasSemEnvio || 30), precisos, pausa, onTreinadas, paralelo: rodando ? 1 : 3 }), 'solicitacoes');
     await gravar(r, true);
     await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'ok', em: Date.now() } });
   } catch (x) {
@@ -232,12 +233,9 @@ export async function ciclo(onEstado) {
   try {
     await rodarTreinados();        // a lista do Hub é rápida e o bloco Treinados sem envio depende dela: vem primeiro (0.37.9)
     await rodarNotifs();
-    // sem nenhuma leitura das Solicitações guardada, o bloco "Treinados sem envio" fica em "Lendo…": elas vêm ANTES da leitura das empresas
-    // (que já aparecem pela última coleta e é a mais demorada). Com uma leitura guardada, a ordem de sempre (Josué, 30/11/2026: "demorou muito").
-    const solicGuardada = ((await st().get(CHAVE_SOLIC))[CHAVE_SOLIC] || {}).escopo === ESCOPO_SOLIC;
-    if (!solicGuardada) await rodarSolicitacoes();
+    // as Solicitações têm fila própria (iniciar): não esperam mais a leitura completa das empresas acabar (0.43.2, Josué 30/11/2026:
+    // "sem envio continua demorando muito para carregar"; a leitura das ~1.000 empresas segurava as Solicitações por muitos minutos)
     await rodarAgora({ onEstado });
-    await rodarSolicitacoes();
     await rodarHistorico();
   } catch (e) { /* cada etapa já guarda o próprio erro; o ciclo seguinte tenta de novo */ }
   finally { cicloAtivo = false; }
@@ -247,6 +245,9 @@ export async function ciclo(onEstado) {
 export function iniciar({ onEstado, atrasoMs = 2000, cadaMs = 60 * 1000 } = {}) {
   setTimeout(() => ciclo(onEstado), atrasoMs);
   setInterval(() => ciclo(onEstado), cadaMs);
+  // fila própria das Solicitações (o bloco "Treinados sem envio" depende delas): começa junto, roda ao lado da leitura das empresas
+  setTimeout(() => rodarSolicitacoes(), atrasoMs + 1500);
+  setInterval(() => rodarSolicitacoes(), cadaMs);
   // A página do Onvio saiu no meio da leitura (recarga, "Ver no portal" indo a outra tela): solta a vez na hora, para a próxima página
   // recomeçar logo em vez de esperar 3 min. O que já foi lido fica.
   // Na saída da página só dá tempo de UMA gravação, sem esperar nada antes: apaga a trava (lendo nesta aba, a trava é desta aba). A próxima
@@ -255,9 +256,12 @@ export function iniciar({ onEstado, atrasoMs = 2000, cadaMs = 60 * 1000 } = {}) 
   // em vez de esperar 5 min achando que outra aba ainda está lendo.
   addEventListener('pagehide', () => {
     try {
-      if (rodando) st().remove(CHAVE_TRAVA);
-      else if (lendoSolic) st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'interrompida', em: 0 } });
-      else if (lendoNotif) st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'interrompida', em: 0 } });
+      // uma gravação só (não dá tempo de duas): a trava vencida (em: 0) vale como solta
+      const g = {};
+      if (rodando) g[CHAVE_TRAVA] = { id: '', em: 0 };
+      if (lendoSolic) g[CHAVE_SOLIC_ESTADO] = { estado: 'interrompida', em: 0 };
+      if (lendoNotif) g[CHAVE_NOTIF_ESTADO] = { estado: 'interrompida', em: 0 };
+      if (Object.keys(g).length) st().set(g);
     } catch (e) { /* extensão atualizada */ }
   });
 }
