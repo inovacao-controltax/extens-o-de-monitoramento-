@@ -17,7 +17,7 @@ import { corpoDoPadrao, corrigirNotificacoes, desfazerNotificacoes, MOTIVOS_NOTI
 import { tirarPermissao, devolverPermissao, MOTIVOS_PERM } from '../src/gestta-permissao.js';
 import { criarLeitorGestta, criarEscritorGestta } from '../src/gestta-tab.js';
 import { lerPermissoes, mesclarPermissoes } from '../src/gestta-reader.js';
-import { garantirAba, avisoAba } from '../src/abas.js';
+import { garantirAba, avisoAba, acharAba, SISTEMAS } from '../src/abas.js';
 import { CHAVE_HIST, naoVistas, marcarVistas, evolucao, paraCsv, resumoDoDia } from '../src/historico.js';
 
 const $ = id => document.getElementById(id);
@@ -324,34 +324,43 @@ function falta(k) {
 // Abas por trás (0.43.0, Josué 30/11/2026: "transitar entre o Onvio e o Gestta livremente, sem sair da tela da extensão"): ao abrir o
 // painel, o sistema que não estiver aberto é aberto numa aba por trás, para as leituras automáticas dele rodarem. Uma vez a cada 30 min
 // por sistema (se a pessoa fechar a aba, ela não volta logo em seguida; uma correção que precise dela abre de novo na hora).
+// 0.43.2 (Josué, 30/11/2026: "anexar não abriu o Gestta por trás"): antes era uma tentativa só, ao abrir o painel, e 30 min sem tentar de novo;
+// agora confere a cada 2 min enquanto o painel está aberto (reabre no máximo a cada 5 min o que a pessoa fechou) e guarda o que aconteceu
+// de verdade (abrindo, aberta, pede login, erro), que é o que o bloco mostra.
+const estadoAba = { onvio: null, gestta: null };
 async function abrirAbasPorTras() {
   try {
-    const c = await loadConfig(); if (c.abasPorTras === false) return;
+    const c = await loadConfig(); if (c.abasPorTras === false) { estadoAba.gestta = estadoAba.onvio = { desligado: true }; return; }
     const ss = chrome.storage.session;
     for (const sis of ['onvio', 'gestta']) {
       const k = `aba-auto-${sis}`, ult = ss ? (await ss.get(k))[k] : 0;
-      if (ult && Date.now() - ult < 30 * 60 * 1000) continue;
+      const existe = await acharAba(sis);
+      if (existe) { estadoAba[sis] = { aberta: true, login: existe.status === 'complete' && !SISTEMAS[sis].logado(existe.url || '') }; continue; }
+      if (ult && Date.now() - ult < 5 * 60 * 1000) continue;
       if (ss) await ss.set({ [k]: Date.now() });
+      estadoAba[sis] = { abrindo: true }; renderSuave();
       const r = await garantirAba(sis), msg = avisoAba(sis, r);
+      estadoAba[sis] = { aberta: !!r.tab, login: !!r.login, erro: r.erro || '' };
       if (msg) toast(msg, r.login || r.erro ? 'warn' : 'ok');
     }
+    if (estadoAba.gestta && estadoAba.gestta.aberta && !estadoAba.gestta.login && (!gsnap || !('permissoesVistas' in gsnap))) lerPermAgora(true);   // sem dados do Gestta: a leitura leve já traz as permissões
   } catch (e) { /* fora da extensão ou sem permissão de abas */ }
+  finally { recompute(); renderNav(); renderSuave(); }
 }
 // Lê as permissões no Gestta agora (aba aberta e o botão "Ler agora"): sem contar tarefas, só o cadastro de cada um. Ao abrir a aba, só se a
 // última leitura tem mais de 30 s; nunca enquanto uma correção está andando.
-let lendoPerm = false;
+let lendoPerm = false, erroPerm = '';
 async function lerPermAgora(silencioso = false) {
   if (lendoPerm || corrigindo) return;
-  if (!gsnap || !('permissoesVistas' in gsnap)) { if (!silencioso) toast('O Gestta ainda não foi lido nenhuma vez: abra o Gestta logado e espere a primeira leitura.', 'warn'); return; }
-  if (silencioso && Date.now() - Math.max(gsnap.permEm || 0, gsnap.coletadoEm || 0) < 30 * 1000) return;
+  if (silencioso && gsnap && Date.now() - Math.max(gsnap.permEm || 0, gsnap.coletadoEm || 0) < 30 * 1000) return;
   lendoPerm = true; if (state.view === 'permissoes') render(false);
   try {
     const leitor = await criarLeitorGestta(), cfgAgora = await loadConfig();
     const r = await lerPermissoes(leitor, { permissao: cfgAgora.gesttaPermNaoRec || '' });
     const atual = (await chrome.storage.local.get('monitor-gestta'))['monitor-gestta'];
-    gsnap = mesclarPermissoes(atual, r); await chrome.storage.local.set({ 'monitor-gestta': gsnap });
+    gsnap = mesclarPermissoes(atual, r); erroPerm = ''; await chrome.storage.local.set({ 'monitor-gestta': gsnap });
     if (!silencioso) toast(`Permissões lidas no Gestta agora: ${r.funcionarios.filter(f => !f.admin && f.anexaNaoReconhecido).length} com a permissão.`);
-  } catch (e) { if (!silencioso) toast(String(e && e.message || e), 'warn'); }
+  } catch (e) { erroPerm = String(e && e.message || e); if (!silencioso) toast(erroPerm, 'warn'); }
   finally { lendoPerm = false; recompute(); renderNav(); render(false); }
 }
 // Qual permissão está sendo comparada, para dar para conferir (o nome interno do Gestta ainda não foi confirmado: 0.41.0 acha pelo nome).
@@ -368,7 +377,14 @@ function faltaPermissoes() {
     if (rodando) return { txt: e.msg || 'Lendo os funcionários do Gestta…' };
     if (e && e.estado === 'sem_acesso') return { txt: 'O seu usuário do Gestta não vê o cadastro dos funcionários: entre no Gestta com um administrador.', falhou: true };
     if (e && (e.estado === 'erro' || e.estado === 'sem_sessao')) return { txt: `Não deu para ler o Gestta${e.msg ? ': ' + e.msg : ''}. Tenta de novo sozinho.`, falhou: true };
-    return gsnap ? { txt: 'Lendo as permissões no Gestta…' } : { txt: 'Abrindo o Gestta por trás para ler as permissões (precisa estar logado no Gestta).', falhou: true };
+    const a = estadoAba.gestta;
+    if (lendoPerm) return { txt: 'Lendo as permissões no Gestta…' };
+    if (a && a.login) return { txt: 'O Gestta pede login: entre no Gestta uma vez (a aba dele está aberta por trás) e a leitura começa sozinha.', falhou: true };
+    if (a && a.abrindo) return { txt: 'Abrindo o Gestta por trás…' };
+    if (a && a.desligado) return { txt: 'Abra o Gestta logado (abrir por trás está desligado em Coleta do Onvio).', falhou: true };
+    if (erroPerm) return { txt: `Não deu para ler o Gestta: ${erroPerm}`, falhou: true };
+    if (a && a.aberta) return { txt: 'Gestta aberto por trás: lendo as permissões…' };
+    return gsnap ? { txt: 'Lendo as permissões no Gestta…' } : { txt: 'Abrindo o Gestta por trás para ler as permissões…' };
   }
   if (!gsnap.permissao) return { txt: 'Não identifiquei a permissão no Gestta: escolha em Coleta do Onvio › Gestta.', falhou: true };
   return null;
@@ -491,7 +507,9 @@ function emDiaHtml() {
   const semDem = lista.filter(r => r.comDemanda === false && (r.dias === null || r.dias > cfg.diasSemEnvio)).length;
   const emDia = lista.filter(r => r.dias !== null && r.dias <= cfg.diasSemEnvio).length + semDem;
   const titulo = emDia === lista.length ? (lista.length === 1 ? `A empresa treinada usou o portal nos últimos ${cfg.diasSemEnvio} dias.` : `Todas as ${lista.length} empresas treinadas usaram o portal nos últimos ${cfg.diasSemEnvio} dias.`) : `Nenhuma empresa para acompanhar agora: ${emDia - semDem} de ${lista.length} usaram o portal nos últimos ${cfg.diasSemEnvio} dias${semDem ? `, ${semDem} estão paradas mas sem demanda (segundo o Hub)` : ''} e as outras estão silenciadas ou em carência desde o treinamento.`;
-  return `<div class="empty"><b>${titulo}</b><p>Confira abaixo a última atividade de cada uma e de onde veio (arquivo enviado ou Solicitação de Serviço).</p></div>
+  // de onde vem a lista (Josué, 30/11/2026: "informações não condizentes" com uma empresa só): o Hub manda só as 100% treinadas e com contato
+  const origemLista = hubEst && hubEst.ok ? `Lista do Control Hub: ${cfg.trained.length} empresa${cfg.trained.length === 1 ? '' : 's'} 100% treinada${cfg.trained.length === 1 ? '' : 's'} e com contato, puxada às ${new Date(hubEst.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : `Lista de treinadas: ${cfg.trained.length} empresa${cfg.trained.length === 1 ? '' : 's'}.`;
+  return `<div class="empty"><b>${titulo}</b><p>${esc(origemLista)} Confira abaixo a última atividade de cada uma e de onde veio (arquivo enviado ou Solicitação de Serviço).</p></div>
     <div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Última atividade</th><th>Situação</th></tr></thead><tbody>${lista.map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="num">${esc(formatCnpj(r.cnpj))}</td><td>${r.dias === null ? `<span class="muted">${r.desdeTreinoDias != null ? `nenhuma desde o treinamento (há ${r.desdeTreinoDias} dias)` : 'nenhuma registrada'}</span>` : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte)}</span>`}</td><td>${silenciadas.has(r.cnpj) ? badge('Silenciada', 's-warn') : r.dias === null ? badge('Carência desde o treinamento', 's-warn') : badge('Em dia', 's-ok')}</td></tr>`).join('')}</tbody></table></div>
     ${avisos.length ? `<p class="note-txt">${avisos.map(esc).join(' ')}</p>` : ''}`;
 }
@@ -1083,4 +1101,5 @@ try {
   chrome.storage.local.get(['monitor-notificacoes', 'monitor-notificacoes-estado', 'monitor-solicitacoes', CHAVE_DEMANDA, 'monitor-pastas-modelo', 'monitor-correcoes', 'monitor-correcoes-pastas', 'monitor-correcoes-notif', 'monitor-correcoes-perm', 'monitor-url-notif2', 'monitor-hub-estado', 'monitor-solicitacoes-estado', CHAVE_HIST]).then(r => { lerUrlNotif(r['monitor-url-notif2']); hubEst = r['monitor-hub-estado'] || null; solicEst = r['monitor-solicitacoes-estado'] || null; extrasProntos = true; correcoesNotif = r['monitor-correcoes-notif'] || { rodadas: [] }; correcoesPerm = r['monitor-correcoes-perm'] || { rodadas: [] }; correcoesPastas = r['monitor-correcoes-pastas'] || { rodadas: [] }; correcoes = r['monitor-correcoes'] || { rodadas: [] }; demandaHub = r[CHAVE_DEMANDA] || null; pastasModelo = r['monitor-pastas-modelo'] || null; hist = r[CHAVE_HIST] || null; sino(); ssnap = r['monitor-solicitacoes'] || null; nsnap = r['monitor-notificacoes'] || null; nestado = r['monitor-notificacoes-estado'] || null; recompute(); renderNav(); render(false); });
   chrome.storage.local.get('monitor-coleta-estado').then(r => { andamento = r['monitor-coleta-estado'] || null; if (andamento) { recompute(); renderSuave(); } });
   setTimeout(abrirAbasPorTras, 2500);      // depois do primeiro desenho: o painel aparece primeiro
+  setInterval(abrirAbasPorTras, 2 * 60 * 1000);
 } catch (e) { /* fora da extensão */ }
