@@ -49,3 +49,25 @@ test('competência colada MMAAAA entre separadores (recibos da DCTF Web); CNPJ e
   assert.equal(p('Folha_15102026.pdf').motivo, 'sem-competencia');
   assert.equal(p('Guia 132026.pdf').motivo, 'sem-competencia');                     // mês 13 não existe
 });
+// Josué, 30/11/2026: "essas nomenclaturas na qual não tem competência, quero que ele identifique qual é a competência"
+test('só o mês no nome: o ano vem da pasta ou do envio (o último mês com esse número até o envio)', () => {
+  const q = (a, pasta, d) => proporNome(a, pasta, re, d);
+  assert.deepEqual(q('09.zip', 'Fiscal/Apuração - ICMS-IPI-ISS', '2026-10-20'), { ok: true, novo: '09-2026 Apuração - ICMS-IPI-ISS.zip', de: 'mes' });
+  assert.equal(q('10.zip', 'Fiscal/Apuração - ICMS-IPI-ISS', '2026-11-18').novo, '10-2026 Apuração - ICMS-IPI-ISS.zip');
+  assert.equal(q('12.zip', 'Fiscal/Apuração', '2027-01-10').novo, '12-2026 Apuração.zip');                 // dezembro enviado em janeiro
+  assert.equal(q('ICMS setembro.pdf', 'Fiscal', '2026-10-02').novo, '09-2026 ICMS.pdf');
+  assert.equal(q('09.zip', 'Fiscal/2025', '2026-10-20').novo, '09-2025 Fiscal.zip');                       // ano da pasta vale mais que o envio
+  assert.equal(q('09.zip', 'Fiscal/Apuração', '').motivo, 'sem-competencia');                              // sem ano em lugar nenhum
+});
+test('nada no nome nem na pasta: mês anterior ao envio, marcado para conferir', () => {
+  const q = (a, pasta, d) => proporNome(a, pasta, re, d);
+  assert.deepEqual(q('Recibo .pdf', 'Fiscal/Recibos de Obrigações Acessórias/EFD FISCAL', '2026-09-17'), { ok: true, novo: '08-2026 Recibo.pdf', de: 'envio' });
+  assert.equal(q('Extrato.pdf', 'Contábil', '2026-01-08').novo, '12-2025 Extrato.pdf');
+  assert.equal(q('Extrato.pdf', 'Contábil/2025', '2026-01-08').novo, '12-2025 Extrato.pdf');               // a pasta confirma o ano
+  assert.equal(q('Extrato.pdf', 'Contábil/2025', '2026-10-08').motivo, 'sem-competencia');                 // a pasta contradiz o envio
+  assert.equal(q('Recibo 08.2026.pdf', 'Fiscal', '2026-09-16').de, 'nome');                                // o nome continua mandando
+  assert.equal(q('Folha.pdf', 'Pessoal/2026/11', '2026-09-16').de, 'pasta');                               // e a pasta, antes do envio
+  assert.equal(q('Folha 09-2026 e 10-2026.pdf', 'Pessoal', '2026-11-05').motivo, 'competencia-ambigua');
+  const r = planoDeCorrecao([{ cnpj: '1', pasta: 'Fiscal/EFD', arquivo: 'Recibo .pdf', docId: 'x', data: '2026-09-17' }], re, []);
+  assert.deepEqual(r.prontas.map(x => [x.novo, x.de]), [['08-2026 Recibo.pdf', 'envio']]);
+});

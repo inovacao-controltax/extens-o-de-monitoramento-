@@ -1,6 +1,6 @@
 import { SAMPLE } from '../src/mock.js';
 import { loadConfig, saveConfig, formatCnpj, nomeDoGrupo, compilePattern } from '../src/config.js';
-import { planoDeCorrecao, MOTIVOS_SEM_PROPOSTA } from '../src/corrigir-nomes.js';
+import { planoDeCorrecao, MOTIVOS_SEM_PROPOSTA, ORIGEM_COMPETENCIA } from '../src/corrigir-nomes.js';
 import { puxarTreinados, contatosDoHub, CHAVE_DEMANDA } from '../src/hub-treinados.js';
 import { montarAviso, linkZimbra, destinatarios } from '../src/aviso.js';
 import { analyze, checkNotificacoesOnvio, silenciadaAgora, statusEnvio, raizDoCnpj, demandaDe } from '../src/rules.js';
@@ -64,13 +64,13 @@ function verEmpresaUrl(cnpj) {
 }
 const celulaAcoes = (...partes) => `<span class="acoes">${partes.filter(Boolean).join('')}</span>`;
 // ---- Botão de corrigir em cada linha (Josué, 27/11/2026) ----
-let propostaNomes = new Map();      // docId -> nome proposto (atualizado a cada desenho do bloco de correção)
+let propostaNomes = new Map(), origemNomes = new Map();      // docId -> nome proposto e de onde veio a competência (refeitos a cada desenho)
 const acaoNome = r => {
   if (!real() || !r.docId) return '<span class="muted" title="Leitura antiga, sem o identificador do arquivo: rode Coletar do Onvio">—</span>';
   if (r.pastaTipo && r.pastaTipo !== 'Folders') return '<span class="muted" title="Arquivo na raiz do departamento: a renomeação só foi mapeada para arquivos dentro de pastas">—</span>';
   const p = propostaNomes.get(r.docId);
-  return p ? `<button type="button" class="btn btn-sm btn-acao" data-corrigir-um="${esc(r.docId)}" title="Renomear para: ${esc(p)}">Corrigir</button>`
-    : `<button type="button" class="btn btn-sm btn-acao suave" data-corrigir-manual="${esc(r.docId)}" title="Sem competência no nome nem na pasta: você digita a competência">Corrigir…</button>`;
+  return p ? `<button type="button" class="btn btn-sm btn-acao" data-corrigir-um="${esc(r.docId)}" title="Renomear para: ${esc(p)} (${esc(ORIGEM_COMPETENCIA[origemNomes.get(r.docId)] || '')})">Corrigir</button>`
+    : `<button type="button" class="btn btn-sm btn-acao suave" data-corrigir-manual="${esc(r.docId)}" title="Sem competência no nome, na pasta nem data de envio: você digita a competência">Corrigir…</button>`;
 };
 const acaoPasta = r => {
   if (!real()) return '';
@@ -94,7 +94,7 @@ function alvoDe(k, r) {
   if (k === 'nomenclatura') {
     const p = propostaNomes.get(r.docId), tem = /data-corrigir-(um|manual)=/.test(acaoNome(r));
     return { k, id, titulo: 'Arquivo com nome fora do padrão', url: verPasta(r.pastaId), linhas: [['Empresa', empresaCnpj(r)], ['Pasta', r.pasta], ['Arquivo', r.arquivo]],
-      mudanca: p ? `Ao corrigir, vai ficar: ${p}` : tem ? 'Sem competência no nome nem na pasta: ao corrigir, você digita a competência.' : '', destaque: r.arquivo, acao: tem ? 'Voltar e corrigir' : '', semUrl: SEM_URL_PASTA };
+      mudanca: p ? `Ao corrigir, vai ficar: ${p} (${ORIGEM_COMPETENCIA[origemNomes.get(r.docId)] || ''})` : tem ? 'Sem competência no nome, na pasta nem data de envio: ao corrigir, você digita a competência.' : '', destaque: r.arquivo, acao: tem ? 'Voltar e corrigir' : '', semUrl: SEM_URL_PASTA };
   }
   if (k === 'pastas') {
     const tem = /data-lixeira-um(-conteudo)?=/.test(acaoPasta(r));
@@ -200,7 +200,7 @@ const TABS = {
   nomenclatura: { label: 'Nomenclatura', icon: I.file, sev: 's-warn', title: 'Arquivos com nome fora do padrão',
     hint: 'Enviados pelo cliente, fora do padrão de nome', setores: r => [r.setor],
     cols: [['Empresa'], ['CNPJ', 'num'], ['Setor', 'col-sec'], ['Pasta', 'col-sec'], ['Arquivo'], ['Enviado em', 'num r'], ['', 'r']],
-    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), sector(r.setor), esc(r.pasta), `${esc(r.arquivo)}${propostaNomes.get(r.docId) ? `<br><small class="prop">→ ${esc(propostaNomes.get(r.docId))}</small>` : ''}`, fmt(r.data), celulaAcoes(acaoNome(r), botaoVer('nomenclatura', r))],
+    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), sector(r.setor), esc(r.pasta), `${esc(r.arquivo)}${propostaNomes.get(r.docId) ? `<br><small class="prop">→ ${esc(propostaNomes.get(r.docId))}</small>${origemNomes.get(r.docId) === 'mes' || origemNomes.get(r.docId) === 'envio' ? `<br><small class="muted">${esc(ORIGEM_COMPETENCIA[origemNomes.get(r.docId)])}</small>` : ''}` : ''}`, fmt(r.data), celulaAcoes(acaoNome(r), botaoVer('nomenclatura', r))],
     step: r => [`Arquivo fora do padrão · ${r.empresa}`, `${r.pasta} · ${r.arquivo}`] },
   pastas: { label: 'Pastas fora do padrão', icon: I.folder, sev: 's-warn', title: 'Empresas com pasta fora do padrão',
     hint: 'Pasta de primeiro nível que não está na estrutura oficial', setores: () => [],
@@ -456,7 +456,7 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   if (!prontas.length) return toast('Nenhum arquivo com proposta segura agora.', 'warn');
   const primeira = !soUm && primeiraCorrecao(), itens = (primeira ? prontas.slice(0, 1) : prontas.slice(0, MAX_RODADA));
   // cada arquivo com a empresa, o CNPJ e a pasta, para dar para achar no Onvio e conferir
-  const amostra = itens.slice(0, 8).map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}`).join('\n\n');
+  const amostra = itens.slice(0, 8).map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}${i.de === 'mes' || i.de === 'envio' ? `  (${ORIGEM_COMPETENCIA[i.de]})` : ''}`).join('\n\n');
   // um arquivo só: "Corrigir e ver rascunho" (Josué, 30/11/2026): leva ao Onvio, com o renomear aberto e o nome novo digitado, sem gravar
   const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Corrigir e ver rascunho' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
   if (okc === 'extra') {          // rascunho: o Onvio abre o renomear com o nome novo digitado; nada é gravado
@@ -645,13 +645,14 @@ function correcaoNomesHtml() {
   const linhas = data('nomenclatura'); if (!linhas.length || !real()) return '';
   const { re } = compilePattern(cfg.filePattern); if (!re) return '';
   const { prontas, pendentes } = planoDeCorrecao(linhas, re, source().docs || []);
-  propostaNomes = new Map(prontas.map(p => [p.docId, p.novo]));
-  const prev = prontas.slice(0, 40).map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="col-sec">${esc(r.pasta)}</td><td>${esc(r.arquivo)}</td><td><b>${esc(r.novo)}</b> <span class="muted">· ${r.de === 'nome' ? 'competência do nome' : 'competência da pasta'}</span></td></tr>`).join('');
+  propostaNomes = new Map(prontas.map(p => [p.docId, p.novo])); origemNomes = new Map(prontas.map(p => [p.docId, p.de]));
+  const peloEnvio = prontas.filter(p => p.de === 'envio').length;
+  const prev = prontas.slice(0, 40).map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="col-sec">${esc(r.pasta)}</td><td>${esc(r.arquivo)}</td><td><b>${esc(r.novo)}</b> <span class="muted">· ${esc(ORIGEM_COMPETENCIA[r.de] || '')}</span></td></tr>`).join('');
   const por = {}; pendentes.forEach(x => { por[x.motivo] = (por[x.motivo] || 0) + 1; });
   const semId = por['sem-id'] || 0;      // leitura de antes da 0.23: sem o identificador do arquivo não dá para corrigir
   const pend = Object.entries(por).sort((a, b) => b[1] - a[1]).map(([m, n]) => `<span class="chip">${esc(MOTIVOS_SEM_PROPOSTA[m] || m)} <small>${n}</small></span>`).join('');
   return `<div style="padding:12px 16px;border-bottom:1px solid var(--border,#e5e7eb)"><h3 class="sub-h">Correção dos nomes <span class="count">${prontas.length}</span></h3>
-    <p class="note-txt" style="margin:4px 0 8px"><b>${prontas.length}</b> ${prontas.length === 1 ? 'arquivo tem' : 'arquivos têm'} proposta com a competência certa (do nome ou da pasta). <b>${pendentes.length}</b> precisam da sua decisão: ${pend || 'nenhum'}. A extensão nunca chuta a competência.</p>
+    <p class="note-txt" style="margin:4px 0 8px"><b>${prontas.length}</b> ${prontas.length === 1 ? 'arquivo tem' : 'arquivos têm'} proposta de competência: do nome, da pasta ou, quando o nome não diz, pela data de envio${peloEnvio ? ` (<b>${peloEnvio}</b> pelo mês anterior ao envio: confira antes)` : ''}. <b>${pendentes.length}</b> precisam da sua decisão: ${pend || 'nenhum'}.</p>
     ${prontas.length ? `<details><summary class="btn btn-sm">Ver as propostas (${Math.min(40, prontas.length)} de ${prontas.length})</summary><div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th class="col-sec">Pasta</th><th>Nome atual</th><th>Nome proposto</th></tr></thead><tbody>${prev}</tbody></table></div></details>` : ''}
     ${semId ? `<p class="note-txt" style="margin:8px 0 0"><b>${semId}</b> arquivo${semId === 1 ? '' : 's'} com proposta ${semId === 1 ? 'está' : 'estão'} sem o identificador do Onvio (leitura antiga). Rode <b>Coletar do Onvio</b> de novo para liberar o botão Corrigir.</p>` : ''}
     <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${prontas.length ? `<button type="button" class="btn btn-primary" data-corrigir-nomes>${corrigindo ? 'Parar a correção' : (primeiraCorrecao() ? 'Corrigir 1 arquivo (teste)' : `Corrigir ${Math.min(prontas.length, MAX_RODADA)} arquivo${prontas.length === 1 ? '' : 's'}`)}</button>` : ''}${ultimaRodada() && !corrigindo ? `<button type="button" class="btn" data-desfazer-nomes>Desfazer a última rodada (${ultimaRodada().feitos.length})</button>` : ''}</div>

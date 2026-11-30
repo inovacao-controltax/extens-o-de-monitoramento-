@@ -1,8 +1,12 @@
 // Correção de nomes de arquivo fora do padrão (parte 1: só PROPOR; nada é escrito no Onvio aqui).
-// Padrão oficial: "MM-AAAA nome" (a competência antes do nome). A proposta só sai quando a competência é CERTA:
-//   1) está no próprio nome do arquivo (AAAA-MM, MM.AAAA, "Folha 10-2026", "outubro 2026"...), ou
-//   2) está no caminho da pasta (Fiscal/2026/11, Pessoal/11-2026).
-// Se houver duas competências diferentes, ou nenhuma, o arquivo NÃO é corrigido sozinho: vai para "precisa da sua escolha".
+// Padrão oficial: "MM-AAAA nome" (a competência antes do nome). De onde vem a competência, do mais certo ao menos (`de`):
+//   'nome'  1) está no próprio nome do arquivo (AAAA-MM, MM.AAAA, "Folha 10-2026", "outubro 2026"...);
+//   'pasta' 2) está no caminho da pasta (Fiscal/2026/11, Pessoal/11-2026);
+//   'mes'   3) o nome só tem o MÊS ("09.zip", "ICMS setembro.pdf"): o ano vem da pasta ou, sem ela, do envio
+//              (o último mês com esse número até a data de envio: "09" enviado em 20/10/2026 = 09-2026);
+//   'envio' 4) nada no nome nem na pasta: o mês ANTERIOR ao envio ("Recibo .pdf" enviado em 17/09/2026 = 08-2026), marcado para conferir
+//              (Josué, 30/11/2026: "essas nomenclaturas na qual não tem competência, quero que ele identifique qual é a competência").
+// Duas competências diferentes no nome continuam sem proposta. Nome que é só a competência ("09.zip") ganha o nome da pasta.
 const MESES = { janeiro: 1, fevereiro: 2, marco: 3, abril: 4, maio: 5, junho: 6, julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12 };
 const sa = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const mm = n => String(n).padStart(2, '0');
@@ -39,11 +43,35 @@ export function competenciaDoCaminho(pasta) {
   return unicas.length === 1 ? unicas[0] : null;
 }
 
+/** Ano único no caminho da pasta ("Fiscal/2026/Apuração") ou null. */
+export function anoDoCaminho(pasta) {
+  const anos = new Set(String(pasta ?? '').split('/').map(x => /(?<!\d)(20\d{2})(?!\d)/.exec(x)).filter(Boolean).map(r => +r[1]));
+  return anos.size === 1 ? [...anos][0] : null;
+}
+
+/** Só o mês no nome, sem ano: "09", "ICMS 10", "Folha_setembro". { m, ini, fim } ou null (null se houver outro número ou dois meses). */
+export function mesSozinhoNoTexto(texto) {
+  const t = String(texto ?? ''), nums = [...t.matchAll(/\d+/g)];
+  if (nums.length === 1) {
+    const r = nums[0];
+    if (r[0].length === 2 && +r[0] >= 1 && +r[0] <= 12) return { m: +r[0], ini: r.index, fim: r.index + 2 };
+    return null;
+  }
+  if (nums.length) return null;
+  const sem = sa(t), meses = [...sem.matchAll(new RegExp(`(?<![a-z])(${Object.keys(MESES).join('|')})(?![a-z])`, 'g'))];
+  return meses.length === 1 ? { m: MESES[meses[0][1]], ini: meses[0].index, fim: meses[0].index + meses[0][0].length } : null;
+}
+
+/** Data de envio "AAAA-MM-DD" → { m, a } ou null. */
+const doEnvio = d => { const r = /^(20\d{2})-(\d{2})-\d{2}/.exec(String(d ?? '')); return r ? { m: +r[2], a: +r[1] } : null; };
+/** Nome da pasta onde o arquivo está, para o arquivo que só tinha a competência no nome. */
+const nomeDaPasta = pasta => String(pasta ?? '').split('/').map(x => x.trim()).filter(Boolean).filter(x => !/^\d+$/.test(x) && !competenciasNoTexto(x).length).pop() || '';
+
 /**
- * Proposta de novo nome para UM arquivo. { ok:true, novo, de: 'nome'|'pasta' } ou { ok:false, motivo }:
- * 'ja-no-padrao' | 'sem-competencia' | 'competencia-ambigua' | 'sem-nome'.
+ * Proposta de novo nome para UM arquivo. { ok:true, novo, de: 'nome'|'pasta'|'mes'|'envio' } ou { ok:false, motivo }:
+ * 'ja-no-padrao' | 'sem-competencia' | 'competencia-ambigua' | 'sem-nome'. `enviado` = data de envio "AAAA-MM-DD" (opcional).
  */
-export function proporNome(arquivo, pasta, padrao) {
+export function proporNome(arquivo, pasta, padrao, enviado = '') {
   const nome = String(arquivo ?? '').trim();
   if (padrao && padrao.test(nome)) return { ok: false, motivo: 'ja-no-padrao' };
   const dot = nome.lastIndexOf('.'), ext = dot > 0 && nome.length - dot <= 6 ? nome.slice(dot) : '', base = ext ? nome.slice(0, dot) : nome;
@@ -54,11 +82,19 @@ export function proporNome(arquivo, pasta, padrao) {
     comp = unicas[0]; de = 'nome';
     // tira só o trecho da competência (todas as ocorrências iguais), com os separadores que sobram nas pontas
     resto = noNome.sort((x, y) => y.ini - x.ini).reduce((s, c) => s.slice(0, c.ini) + ' ' + s.slice(c.fim), base);
-  } else {
-    comp = competenciaDoCaminho(pasta); de = 'pasta';
-    if (!comp) return { ok: false, motivo: 'sem-competencia' };
+  } else if ((comp = competenciaDoCaminho(pasta))) de = 'pasta';
+  else {
+    const env = doEnvio(enviado), mes = mesSozinhoNoTexto(base), ano = anoDoCaminho(pasta);
+    if (mes && (ano || env)) {
+      comp = { m: mes.m, a: ano || (mes.m <= env.m ? env.a : env.a - 1) }; de = 'mes';
+      resto = base.slice(0, mes.ini) + ' ' + base.slice(mes.fim);
+    } else if (env && !mes) {
+      comp = env.m === 1 ? { m: 12, a: env.a - 1 } : { m: env.m - 1, a: env.a }; de = 'envio';
+      if (ano && ano !== comp.a) return { ok: false, motivo: 'sem-competencia' };      // a pasta diz outro ano: não dá para saber
+    } else return { ok: false, motivo: 'sem-competencia' };
   }
-  resto = resto.replace(/[_-]\s+[_-]/g, '_').replace(/\s+/g, ' ').replace(/^[\s\-_.–—:,]+|[\s\-_.–—:,]+$/g, '').trim();
+  const limpa = x => x.replace(/[_-]\s+[_-]/g, '_').replace(/\s+/g, ' ').replace(/^[\s\-_.–—:,]+|[\s\-_.–—:,]+$/g, '').trim();
+  resto = limpa(resto) || limpa(nomeDaPasta(pasta));
   if (!resto) return { ok: false, motivo: 'sem-nome' };
   const novo = `${mm(comp.m)}-${comp.a} ${resto}${ext}`;
   if (padrao && !padrao.test(novo)) return { ok: false, motivo: 'sem-competencia' };       // a proposta tem de passar no padrão, senão não vale
@@ -66,8 +102,11 @@ export function proporNome(arquivo, pasta, padrao) {
   return { ok: true, novo, de };
 }
 
+/** De onde veio a competência, em palavras (lista, confirmação e propostas). */
+export const ORIGEM_COMPETENCIA = { nome: 'competência do nome', pasta: 'competência da pasta', mes: 'mês do nome, ano do envio', envio: 'mês anterior ao envio · confira' };
+
 export const MOTIVOS_SEM_PROPOSTA = {
-  'sem-competencia': 'Sem competência no nome nem na pasta',
+  'sem-competencia': 'Sem competência no nome, na pasta nem data de envio',
   'competencia-ambigua': 'Mais de uma competência no nome',
   'sem-nome': 'Só a competência, sem nome',
   'duplicado': 'Já existe um arquivo com o nome novo na pasta',
@@ -82,7 +121,7 @@ export function planoDeCorrecao(linhas, padrao, existentes = []) {
   const usados = new Set(existentes.map(d => `${d.cnpj}|${d.pasta}|${String(d.arquivo).toLowerCase()}`));
   const prontas = [], pendentes = [];
   for (const l of linhas) {
-    const p = proporNome(l.arquivo, l.pasta, padrao);
+    const p = proporNome(l.arquivo, l.pasta, padrao, l.data);
     if (!p.ok) { pendentes.push({ ...l, motivo: p.motivo }); continue; }
     const k = `${l.cnpj}|${l.pasta}|${p.novo.toLowerCase()}`;
     if (usados.has(k)) { pendentes.push({ ...l, motivo: 'duplicado' }); continue; }
