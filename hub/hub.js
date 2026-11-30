@@ -75,7 +75,8 @@ const acaoNome = r => {
 const acaoPasta = r => {
   if (!real() || r.pastaTipo !== 'Projects' || !r.pastaId || r.podeExcluir === false) return '';
   if (r.vazia === true) return `<button type="button" class="btn btn-sm btn-acao" data-lixeira-um="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}">Enviar para a lixeira</button>`;
-  if (r.vazia === false && liberadoComConteudo(r.pasta, cfg.pastasLixeiraComConteudo)) return `<button type="button" class="btn btn-sm btn-danger" data-lixeira-um-conteudo="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}" title="Você liberou esta pasta para ir à lixeira mesmo com conteúdo">Lixeira (com conteúdo)</button>`;
+  if (r.vazia === false && liberadoComConteudo(r.pasta, cfg.pastasLixeiraComConteudo)) return `<button type="button" class="btn btn-sm btn-perigo" data-lixeira-um-conteudo="${esc(r.pastaId)}" data-nome="${esc(r.pasta)}" title="Esta pasta tem arquivos; você a liberou para ir à lixeira mesmo assim">Lixeira</button>`;
+  if (r.vazia === false) return '<span class="muted sem-acao" title="Esta pasta tem arquivos e não está na lista das que você liberou para ir à lixeira com conteúdo (Configurações). Para apagar, só pelo Onvio, depois de conferir.">Só pelo Onvio</span>';
   return '';
 };
 const acaoNotif = r => r.contato && corpoDoPadrao(nsnap && nsnap.modelo && nsnap.modelo.campos) ? `<button type="button" class="btn btn-sm btn-acao" data-notif-um="${esc(r.contato)}">Colocar no padrão</button>` : '';
@@ -110,7 +111,7 @@ function alvoDe(k, r) {
   return { k, id, titulo: k === 'semEnvio' ? 'Treinado sem envio' : 'Último uso do portal', url: verEmpresaUrl(r.cnpj),
     linhas: [['Empresa', empresaCnpj(r)], ...(k === 'semEnvio' && r.demanda && r.demanda.length ? [['Demanda', r.demanda.join(', ')]] : []), ['Último envio', ultimo]], mudanca: '', destaque: '', acao: '', semUrl: SEM_URL_EMPRESA };
 }
-const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch, alvoDe(k, r)); return `<button type="button" class="btn btn-sm ver-portal" data-ver="${esc(ch)}" title="A extensão sai da frente e mostra este item no Onvio, antes de qualquer alteração">${I.eye}Ver no portal</button>`; };
+const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch, alvoDe(k, r)); return `<button type="button" class="btn btn-sm ver-portal icone" data-ver="${esc(ch)}" aria-label="Ver no portal" title="Ver no portal: mostra este item no Onvio, antes de qualquer alteração">${I.eye}</button>`; };
 async function verNoPortal(ch) {
   const a = verAlvos.get(ch); if (!a) return;
   if (corrigindo) return toast('Espere a correção em andamento terminar.', 'warn');
@@ -191,17 +192,17 @@ async function corrigirManual(botao, docId) {
 }
 // "0 arquivos" nas pastas que a extensão não abre NÃO quer dizer vazia: só vale o que o Onvio informa da pasta (hasChildren).
 const textoConteudoPasta = r => r.vazia === true ? 'vazia (segundo o Onvio)' : r.vazia === false ? (r.arquivos ? `${r.arquivos} arquivos` : 'com conteúdo') : r.arquivos ? `${r.arquivos} arquivos` : 'conteúdo não verificado';
-const conteudoPasta = r => r.vazia === true ? '<span class="badge s-ok">Vazia</span>' : r.vazia === false ? '<span class="badge s-warn">Com conteúdo</span>' : `<span class="muted">${esc(textoConteudoPasta(r))}</span>`;
+const conteudoPasta = r => r.vazia === true ? '<span class="badge s-ok">Vazia</span>' : r.vazia === false ? '<span class="muted">Com conteúdo</span>' : `<span class="muted">${esc(textoConteudoPasta(r))}</span>`;
 const TABS = {
   nomenclatura: { label: 'Nomenclatura', icon: I.file, sev: 's-warn', title: 'Arquivos com nome fora do padrão',
     hint: 'Enviados pelo cliente, fora do padrão de nome', setores: r => [r.setor],
     cols: [['Empresa'], ['CNPJ', 'num'], ['Setor', 'col-sec'], ['Pasta', 'col-sec'], ['Arquivo'], ['Enviado em', 'num r'], ['', 'r']],
-    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), sector(r.setor), esc(r.pasta), `${esc(r.arquivo)}${propostaNomes.get(r.docId) ? `<br><small class="prop">→ ${esc(propostaNomes.get(r.docId))}</small>` : ''}`, fmt(r.data), celulaAcoes(botaoVer('nomenclatura', r), acaoNome(r))],
+    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), sector(r.setor), esc(r.pasta), `${esc(r.arquivo)}${propostaNomes.get(r.docId) ? `<br><small class="prop">→ ${esc(propostaNomes.get(r.docId))}</small>` : ''}`, fmt(r.data), celulaAcoes(acaoNome(r), botaoVer('nomenclatura', r))],
     step: r => [`Arquivo fora do padrão · ${r.empresa}`, `${r.pasta} · ${r.arquivo}`] },
   pastas: { label: 'Pastas fora do padrão', icon: I.folder, sev: 's-warn', title: 'Empresas com pasta fora do padrão',
     hint: 'Pasta de primeiro nível que não está na estrutura oficial', setores: () => [],
     cols: [['Empresa'], ['CNPJ', 'num'], ['Pasta encontrada'], ['Conteúdo', 'r'], ['', 'r']],
-    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), esc(r.pasta), conteudoPasta(r), celulaAcoes(botaoVer('pastas', r), acaoPasta(r))],
+    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), esc(r.pasta), conteudoPasta(r), celulaAcoes(acaoPasta(r), botaoVer('pastas', r))],
     step: r => [`Pasta fora do padrão · ${r.empresa}`, `"${r.pasta}" · ${textoConteudoPasta(r)}`] },
   semEnvio: { label: 'Treinados sem envio', icon: I.clock, sev: 's-late', title: 'Clientes treinados que não estão enviando',
     hint: 'Treinados, com demanda, sem envio recente no portal', setores: r => r.demanda,
@@ -214,7 +215,7 @@ const TABS = {
   notificacoes: { label: 'Notificações', icon: I.bellOff, sev: 's-soon', title: 'Funcionários com notificações fora do padrão',
     hint: 'Configuração de notificações diferente da do usuário modelo', setores: r => String(r.setor || '').split(', ').filter(Boolean),
     cols: [['Funcionário'], ['O que está diferente do padrão'], ['Situação'], ['', 'r']],
-    row: r => r.situacao === 'difere' ? [`<span class="emp">${esc(r.nome)}</span>`, esc(r.motivo), badge('Fora do padrão', 's-warn'), celulaAcoes(botaoVer('notificacoes', r), acaoNotif(r))]
+    row: r => r.situacao === 'difere' ? [`<span class="emp">${esc(r.nome)}</span>`, esc(r.motivo), badge('Fora do padrão', 's-warn'), celulaAcoes(acaoNotif(r), botaoVer('notificacoes', r))]
       : [`<span class="emp">${esc(r.nome)}</span>`, 'Aviso de tarefa nova', badge('Desligado', 's-late'), celulaAcoes(botaoVer('notificacoes', r))],
     step: r => [`Notificações fora do padrão · ${r.nome}`, r.motivo || 'Sem aviso de tarefa nova'] },
 };
@@ -486,7 +487,7 @@ function excluirPastasHtml() {
   const libera = g => liberadoComConteudo(g.nome, cfg.pastasLixeiraComConteudo) && g.itensComConteudo.length;
   const comVazias = grupos.filter(g => g.itens.length || libera(g));
   if (!comVazias.length) return `<div class="pl-bar"><span class="pl-t">Pastas vazias para a lixeira</span><span class="muted">Nenhuma pasta fora do padrão está vazia: as ${comConteudo} encontradas têm conteúdo e não são enviadas.</span></div>`;
-  const linha = g => `<tr><td class="pl-nome" title="${esc(g.nome)}">${esc(g.nome)}</td><td class="num r">${g.itens.length}</td><td class="num r ${g.comConteudo ? 'pl-aviso' : 'muted'}">${g.comConteudo || '—'}</td><td class="r">${g.itens.length ? `<button type="button" class="btn btn-sm" data-lixeira="${esc(g.nome)}">${corrigindo ? 'Parar' : 'Enviar vazias'}</button>` : ''}${libera(g) ? ` <button type="button" class="btn btn-sm btn-danger" data-lixeira-conteudo="${esc(g.nome)}" title="Esta pasta foi liberada por você para ir à lixeira mesmo com arquivos dentro">${corrigindo ? 'Parar' : `Enviar com conteúdo (${g.itensComConteudo.length})`}</button>` : ''}</td></tr>`;
+  const linha = g => `<tr><td class="pl-nome" title="${esc(g.nome)}">${esc(g.nome)}</td><td class="num r">${g.itens.length}</td><td class="num r ${g.comConteudo ? 'pl-aviso' : 'muted'}">${g.comConteudo || '—'}</td><td class="r">${g.itens.length ? `<button type="button" class="btn btn-sm" data-lixeira="${esc(g.nome)}">${corrigindo ? 'Parar' : 'Enviar vazias'}</button>` : ''}${libera(g) ? ` <button type="button" class="btn btn-sm btn-perigo" data-lixeira-conteudo="${esc(g.nome)}" title="Esta pasta foi liberada por você para ir à lixeira mesmo com arquivos dentro">${corrigindo ? 'Parar' : `Enviar com conteúdo (${g.itensComConteudo.length})`}</button>` : ''}</td></tr>`;
   const topo = comVazias.slice(0, 6), resto = comVazias.slice(6);
   const tabela = l => `<div class="tbl-wrap"><table class="pl-tab"><thead><tr><th>Pasta</th><th class="r">Vazias</th><th class="r">Com conteúdo</th><th></th></tr></thead><tbody>${l.map(linha).join('')}</tbody></table></div>`;
   return `<div class="pl-bar"><div><span class="pl-t">Pastas vazias para a lixeira</span><span class="muted"> · ${vazias} vazia${vazias === 1 ? '' : 's'} em ${comVazias.length} nome${comVazias.length === 1 ? '' : 's'}${comConteudo ? ` · ${comConteudo} com conteúdo (só vão as liberadas por você)` : ''}</span></div>
