@@ -10,7 +10,11 @@ test('aviso de carregando: regras do tema claro presentes e depois das regras ba
   assert.ok(base > 0, 'regra base do aviso');
   assert.ok(claro > base, 'tema claro depois da base');
   assert.match(css, /#cv\[data-t="light"\] \.cvs\{/);
-  assert.match(css, /#cv\[data-t="light"\] button\{/);
+});
+test('aviso de carregando: só o anel girando, sem texto nem barra (Josué, 30/11/2026)', () => {
+  assert.match(css, /<div id="cv"[^>]*><div class="cvs" aria-hidden="true"><\/div><\/div>/);
+  assert.doesNotMatch(css, /id="cvt"|id="cvb"/);
+  assert.match(css, /cv\.addEventListener\('click'/);
 });
 test('aviso de carregando: o painel guarda o tema e a camada o aplica', () => {
   assert.match(css, /monitor-tema/);

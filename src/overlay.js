@@ -41,17 +41,14 @@
     /* aviso de "carregando" no topo da extensão enquanto ela prepara a tela do Onvio por baixo (Josué, 30/11/2026: "a extensão fica aberta enquanto
        mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
     /* colado nos setores, à esquerda deles (Josué, 30/11/2026: "ainda está tampando, chegue ele mais pra perto dos setores"): os setores ficam a ~1070 px do lado direito da tela, então o aviso termina 1080 px da direita, longe do título e do subtítulo; */
-    #cv{pointer-events:auto;position:fixed;top:20px;right:1080px;display:flex;align-items:center;gap:8px;max-width:200px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
+    #cv{pointer-events:auto;position:fixed;top:19px;right:1080px;width:30px;height:30px;display:grid;place-items:center;cursor:pointer;background:#101820;border:1px solid #3C659B;border-radius:50%;box-shadow:0 4px 14px rgba(16,24,32,.3)}
     /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema); as regras ficam DEPOIS das de #cv e valem mais (atributo) */
     #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 4px 14px rgba(16,24,32,.18)}
     #cv[data-t="light"] .cvs{border-color:rgba(60,101,155,.25);border-top-color:#3C659B}
-    #cv[data-t="light"] button{border-color:#C9D3DC;color:#101820} #cv[data-t="light"] button:hover{background:#F5F8FA}
-    #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #cv .cvs{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
+    #cv:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
+    #cv .cvs{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
     @media (prefers-reduced-motion:reduce){#cv .cvs{animation:none;border-color:#8CC6EC}}
-    #cv button{flex:none;font:600 11px system-ui,sans-serif;height:20px;padding:0 9px;border-radius:999px;border:1px solid #3a4a58;background:transparent;color:#E8EDF2;cursor:pointer}
-    #cv button:hover{background:#1E2831} #cv button:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
     #cv:not([hidden]) ~ #vp,#cv:not([hidden]) ~ #hl,#cv:not([hidden]) ~ .mk2{display:none}      /* os contornos do Onvio de baixo só aparecem quando a extensão sai */
     #vp.cima{bottom:auto;top:16px}
     #vp .top{display:flex;align-items:center;gap:8px}
@@ -77,10 +74,10 @@
   </style>
   <button id="b" type="button" aria-label="Abrir o Hub de Monitoramento" title="Hub de Monitoramento (Alt+Shift+M)"><span class="mk"><img alt="" src="${chrome.runtime.getURL('hub/logo.svg')}"><span id="n" hidden></span></span><span class="tx"><b>Monitoramento</b><small id="bs">Portal do Cliente</small></span></button>
   <div id="v" hidden role="dialog" aria-modal="true" aria-label="Hub de Monitoramento do Portal"><div id="av" hidden role="alert"><span id="avt"></span><button type="button" id="avr">Recarregar a página</button><button type="button" id="avf" class="s">Fechar</button></div></div>
-  <div id="cv" hidden role="status" aria-live="polite"><div class="cvs" aria-hidden="true"></div><span id="cvt"></span><button type="button" id="cvb" title="Esconde a extensão e mostra o Onvio agora">Ver o Onvio</button></div>
+  <div id="cv" hidden role="status" aria-live="polite" tabindex="0"><div class="cvs" aria-hidden="true"></div></div>
   <div id="hl" hidden></div><section id="vp" hidden aria-label="Vendo no portal"></section>`;
   document.documentElement.appendChild(host);
-  const b = root.getElementById('b'), v = root.getElementById('v'), nBadge = root.getElementById('n'), av = root.getElementById('av'), vp = root.getElementById('vp'), hl = root.getElementById('hl'), cv = root.getElementById('cv'), cvt = root.getElementById('cvt');
+  const b = root.getElementById('b'), v = root.getElementById('v'), nBadge = root.getElementById('n'), av = root.getElementById('av'), vp = root.getElementById('vp'), hl = root.getElementById('hl'), cv = root.getElementById('cv');
   let frame = null, ultimoBatimento = 0, abertoEm = 0, vigia = null;
   // Depois de a extensão ser atualizada ou recarregada com esta página aberta, este script fica "órfão": o endereço do painel deixa de existir
   // e o Chrome mostra "Este arquivo pode ter sido movido, editado ou excluído". Em vez disso, avisa e oferece recarregar a página.
@@ -183,18 +180,17 @@
   let tCobertura = null, cobrindoCamada = false;
   // o aviso de carregando no vão entre o título do painel e os setores, perto dos setores (o painel diz onde um termina e o outro começa); sem folga
   // suficiente ou sem a medida, fica no lugar do CSS (ao lado dos setores, ou embaixo do cabeçalho em tela estreita)
+  // o passo atual vai na dica do anel (e no texto para leitor de tela); clicar no anel mostra o Onvio na hora
+  const passoAviso = t => { const x = (t ? t + ' ' : '') + '(clique para ver o Onvio)'; cv.title = x; cv.setAttribute('aria-label', 'Preparando a tela no Onvio: ' + x); };
   let cabecalho = null;
   function posicionarAviso() {
     if (!cabecalho) return;
-    // SEMPRE no vão entre o título e os setores (Josué, 30/11/2026: "é para deixar ele nesse espaço entre os setores e o nome"; nunca embaixo
-    // do cabeçalho): encolhe para caber (o texto é cortado com reticências) e fica perto dos setores, com 14 px de folga
-    const folga = 14, vao = cabecalho.seg - cabecalho.fim;
-    const maxW = Math.max(110, Math.min(200, vao - 2 * folga));
-    cv.style.maxWidth = maxW + 'px';
-    const w = Math.min(cv.offsetWidth || maxW, maxW);
-    cv.style.top = '20px'; cv.style.right = 'auto';
+    // o anel fica no vão entre o título e os setores, perto dos setores (14 px de folga), nunca antes do fim do título
+    const folga = 14, w = 30;
+    cv.style.top = '19px'; cv.style.right = 'auto';
     cv.style.left = Math.round(Math.max(cabecalho.fim + 8, cabecalho.seg - folga - w)) + 'px';
   }
+
 
   const aplicarTema = t => { cv.dataset.t = t === 'light' || t === 'dark' ? t : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); };
   aplicarTema(null);
@@ -209,7 +205,7 @@
     v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
   }
   function mostrarCobertura(texto, camada = false) {
-    cv.hidden = false; cvt.textContent = texto || ''; posicionarAviso();
+    cv.hidden = false; passoAviso(texto); posicionarAviso();
     if (camada) { cobrindoCamada = true; garantirCamada(); } else b.hidden = true;
     clearTimeout(tCobertura); tCobertura = setTimeout(liberarCobertura, 75000);
   }
@@ -220,10 +216,11 @@
     if (cobrindoCamada) { cobrindoCamada = false; fechar(); }          // pronto: a extensão sai e o Onvio de baixo aparece
     else if (v.hidden && vp.hidden) b.hidden = false;
   }
-  root.getElementById('cvb').addEventListener('click', e => { if (e.isTrusted) liberarCobertura(); });
+  cv.addEventListener('click', e => { if (e.isTrusted) liberarCobertura(); });
+  cv.addEventListener('keydown', e => { if (e.isTrusted && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); liberarCobertura(); } });
   function estadoBusca(cls, texto) {
     if (cls === 'no' || (cls === 'ok' && !(barra && barra.preparando))) liberarCobertura();
-    else if (!cv.hidden) { cvt.textContent = texto; posicionarAviso(); }
+    else if (!cv.hidden) passoAviso(texto);
     if (cls === 'ok' || cls === 'no') consumirPedido();
     if (cls === 'no') setTimeout(() => mostrarDiagnostico(), 0);      // não achou: oferece copiar o que viu
     const st = vp.querySelector('.st'); if (!st) return;
