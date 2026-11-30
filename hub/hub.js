@@ -340,11 +340,9 @@ async function lerPermAgora(silencioso = false) {
 // Qual permissão está sendo comparada, para dar para conferir (o nome interno do Gestta ainda não foi confirmado: 0.41.0 acha pelo nome).
 function permInfoHtml() {
   if (!gsnap || !gsnap.permissao) return '';
-  const nao = (gsnap.users || []).filter(u => !u.admin), tem = nao.filter(u => u.anexaNaoReconhecido === true).length;
-  const outras = (gsnap.permissoesVistas || []).filter(n => n !== gsnap.permissao && /RECOGNI|RECONHEC|IDENTIF|UNKNOWN|EXPRESS|DOCUMENT/i.test(n));
   const quando = Math.max(gsnap.permEm || 0, gsnap.coletadoEm || 0);
   const lida = `<span style="display:flex;gap:8px;align-items:center;margin:10px 16px 0"><span class="muted">${lendoPerm ? '<span class="gira" aria-hidden="true"></span> Lendo as permissões no Gestta…' : `Lido no Gestta às ${esc(new Date(quando).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }))} · atualiza sozinho a cada 3 min com o Gestta aberto`}</span>${lendoPerm ? '' : '<button type="button" class="btn btn-sm" data-ler-perm>Ler agora</button>'}</span>`;
-  return lida + `<p class="note-txt" style="margin:10px 16px 14px">Permissão comparada no Gestta: <span class="num">${esc(gsnap.permissao)}</span>${gsnap.permissaoConfigurada ? ' (escolhida em Coleta)' : ' (achada pelo nome)'} · <b>${tem}</b> de ${nao.length} analistas e gestores têm. Se não for a de "anexar documentos não reconhecidos", escolha a certa em <b>Coleta do Onvio › Gestta</b>.${outras.length ? ` Outras parecidas que existem: ${outras.slice(0, 8).map(n => `<span class="num">${esc(n)}</span>`).join(', ')}.` : ''}</p>`;
+  return lida;   // sem o texto "Permissão comparada…" (Josué, 30/11/2026: "é pra tirar esses dois textos também"); o nome segue na confirmação
 }
 // A permissão vem da leitura do Gestta (aba do Gestta aberta, com administrador ou gestor logado). Sem ela, o bloco diz o que falta, nunca "0".
 function faltaPermissoes() {
@@ -483,7 +481,7 @@ function emDiaHtml() {
 function blockHtml(k) {
   const t = TABS[k], open = state.open[k];
   const f = falta(k), aviso = f ? `<p class="aviso-lendo${f.falhou ? ' falhou' : ''}" role="status">${f.falhou ? 'Sem dados: ' : 'Ainda lendo: '}${esc(f.txt)}${f.falhou ? '' : ' A lista abaixo pode mudar quando terminar.'}</p>` : '';
-  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? padraoNotifHtml() + corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() + tirarPermHtml() + historicoPermHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}</div></section>`;
+  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() + tirarPermHtml() + historicoPermHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}</div></section>`;
 }
 
 // Resumo do dia: o que apareceu nas últimas 24 h e quanto cada monitor mudou desde ontem (do histórico; nada novo é lido nem notificado).
@@ -773,16 +771,6 @@ function correcaoNomesHtml() {
     ${semId ? `<p class="note-txt" style="margin:8px 0 0"><b>${semId}</b> arquivo${semId === 1 ? '' : 's'} com proposta ${semId === 1 ? 'está' : 'estão'} sem o identificador do Onvio (leitura antiga). Rode <b>Coletar do Onvio</b> de novo para liberar o botão Corrigir.</p>` : ''}
     <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${prontas.length ? `<button type="button" class="btn btn-primary" data-corrigir-nomes>${corrigindo ? 'Parar a correção' : (primeiraCorrecao() ? 'Corrigir 1 arquivo (teste)' : `Corrigir ${Math.min(prontas.length, MAX_RODADA)} arquivo${prontas.length === 1 ? '' : 's'}`)}</button>` : ''}${ultimaRodada() && !corrigindo ? `<button type="button" class="btn" data-desfazer-nomes>Desfazer a última rodada (${ultimaRodada().feitos.length})</button>` : ''}</div>
     <p class="note-txt" style="margin:8px 0 0">Cada arquivo é conferido no Onvio antes e renomeado <b>um por vez</b>; nada é excluído nem movido. ${primeiraCorrecao() ? 'A primeira vez corrige <b>só 1 arquivo</b>, para você conferir no Onvio antes de continuar.' : ''}${correcoes.rodadas.length ? ` Já corrigidos: ${correcoes.rodadas.reduce((s, r) => s + r.feitos.length, 0)}.` : ''}</p></div>`;
-}
-// De onde vem o padrão das notificações: a configuração salva do usuário modelo (Configurações › Coleta do Onvio).
-function padraoNotifHtml() {
-  const m = nsnap && nsnap.modelo;
-  const txt = !nsnap ? 'As notificações ainda não foram lidas.'
-    : !m ? 'Defina o usuário modelo (o que está com a configuração padrão) em Coleta do Onvio › Notificações do escritório.'
-    : m.estado === 'configurado' ? `Padrão = a configuração de ${esc(m.nome)}. Quem nunca salvou configuração já aparece no Onvio com o padrão e não entra na lista.`
-    : m.estado === 'nao-achado' ? `O usuário modelo "${esc(m.nome)}" não foi encontrado na equipe do Onvio. Confira o nome em Coleta do Onvio › Notificações do escritório.`
-    : `${esc(m.nome)} nunca salvou a configuração, então a extensão não tem como ler o padrão. No Onvio, abra as notificações de ${esc(m.nome)} e clique em SALVAR sem mudar nada; na próxima leitura a comparação começa.`;
-  return `<p class="note-txt" style="margin:10px 16px 14px">${txt}</p>`;
 }
 function resumoDiaHtml() {
   const r = resumoDoDia(hist, new Date());
