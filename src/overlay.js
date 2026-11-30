@@ -154,7 +154,7 @@
   window.addEventListener('message', e => {
     if (!(frame && e.source === frame.contentWindow && e.origin === ORIGEM && e.data)) return;
     if (e.data.tipo === 'controlmon-fechar') fechar();
-    if (e.data.tipo === 'controlmon-cabecalho') { const fim = +e.data.fim, seg = +e.data.seg; if (isFinite(fim) && isFinite(seg) && fim >= 0 && seg > fim) { cabecalho = { fim, seg }; posicionarAviso(); } }
+    if (e.data.tipo === 'controlmon-cabecalho') { const fim = +e.data.fim, seg = +e.data.seg; if (isFinite(fim) && isFinite(seg) && fim >= 0 && seg > fim) { cabecalho = { fim, seg }; posicionarAviso(); } if (temCortina()) tirarCortina(); }
     if (e.data.tipo === 'controlmon-ver' && !NO_GESTTA) verNoPortal(e.data.alvo);
     if (e.data.tipo === 'controlmon-vivo') { ultimoBatimento = Date.now(); if (!av.hidden && vivo()) av.hidden = true; }
   });
@@ -199,9 +199,20 @@
     chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch['monitor-tema']) aplicarTema(ch['monitor-tema'].newValue); });
   } catch (e) { /* sem storage */ }
   // a camada (o painel) fica aberta por cima durante a preparação; reabre sozinha se a página recarregar (sem apagar a barra)
+  // Sem tela branca (0.43.1, Josué 30/11/2026): depois da recarga, a cortina (src/cortina.js) cobre a página desde o começo; o painel nasce
+  // invisível e só aparece já desenhado (o hub manda o cabeçalho ao desenhar), e aí a cortina sai suavemente. Sem resposta em 8 s, mostra assim mesmo.
+  const temCortina = () => !!document.getElementById('controlmon-cortina');
+  let tCortina = null;
+  function tirarCortina() {
+    clearTimeout(tCortina);
+    if (frame) frame.style.opacity = ''; cv.style.visibility = '';
+    document.dispatchEvent(new CustomEvent('controlmon-cortina-sai'));
+  }
   function garantirCamada() {
     if (!vivo()) return;
-    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1'); v.appendChild(frame); }
+    const cortina = temCortina();
+    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; if (cortina) frame.style.opacity = '0'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1'); v.appendChild(frame); }
+    if (cortina) { cv.style.visibility = 'hidden'; clearTimeout(tCortina); tCortina = setTimeout(tirarCortina, 8000); }
     v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
   }
   function mostrarCobertura(texto, camada = false) {
@@ -210,7 +221,7 @@
     clearTimeout(tCobertura); tCobertura = setTimeout(liberarCobertura, 75000);
   }
   function liberarCobertura() {
-    clearTimeout(tCobertura);
+    clearTimeout(tCobertura); tirarCortina();
     if (cv.hidden) return;
     cv.hidden = true;
     if (cobrindoCamada) { cobrindoCamada = false; fechar(); }          // pronto: a extensão sai e o Onvio de baixo aparece
@@ -386,7 +397,7 @@
     if (indo) estadoBusca('', 'Abrindo no Onvio…');          // a página vai recarregar: procura só depois, na página nova
     else if (aviso) estadoBusca('no', aviso + (alvo.copiado ? ' O nome já está copiado: Ctrl+V na busca do Onvio.' : ''));
     else if (alvo.roteiro === 'notif') { if (ver.ehPortal(location.pathname)) roteiroNotif(alvo); else estadoBusca('', 'Abrindo o Portal do Cliente…'); }
-    else if (alvo.destaque) { procurar(); laco = setInterval(procurar, 500); }
+    else if (alvo.destaque) { procurar(); laco = setInterval(procurar, alvo.rascunho || alvo.padrao ? 250 : 500); }      // preparando: procura 4x por segundo
     else estadoBusca('ok', alvo.copiado ? 'O nome já está copiado: Ctrl+V na busca do Onvio.' : 'Esta é a tela do item no Onvio.');
     vp.querySelectorAll('[data-a]').forEach(x => x.addEventListener('click', e => {
       if (!e.isTrusted) return;          // só o clique de verdade da pessoa
@@ -490,13 +501,13 @@
     const lapis = acharLapis(barra.el);
     if (!lapis) { laco = setInterval(posicionar, 700); return estadoBusca('ok', `Em destaque${barra.pagina ? ` na página ${barra.pagina}` : ''}. Não achei o lápis de editar: clique nele para ver as notificações de ${a.destaque}.`); }
     estadoBusca('', `Achei ${a.destaque}${barra.pagina ? ` na página ${barra.pagina}` : ''}. Abrindo a tela de notificações…`);
-    await esperaMs(700); if (!ativo()) return;
+    await esperaMs(400); if (!ativo()) return;
     clicarNavegacao(lapis);
     let titulo = null;
-    for (let t = 0; t < 30 && ativo() && !titulo; t++) { await esperaMs(300); titulo = acharTituloPessoa(a.destaque); }
+    for (let t = 0; t < 45 && ativo() && !titulo; t++) { await esperaMs(200); titulo = acharTituloPessoa(a.destaque); }
     if (!ativo()) return;
     barra.telaPessoa = true; barra.el = titulo; posicionar(); laco = setInterval(posicionar, 700);
-    if (a.padrao && titulo) { await esperaMs(500); if (!ativo()) return; barra.preparando = true; return mostrarNoPadrao(a); }
+    if (a.padrao && titulo) { await esperaMs(300); if (!ativo()) return; barra.preparando = true; return mostrarNoPadrao(a); }
     estadoBusca('ok', titulo ? `Aberta a tela de notificações de ${a.destaque}, como está hoje no Onvio. Confira e volte para colocar no padrão.` : `Cliquei no lápis de ${a.destaque}. Confira a tela e volte para colocar no padrão.`);
   }
   // ---- A tela do analista já no padrão (0.37.14; Josué, 30/11/2026: "quando eu clicar em ver no portal as configurações devem estar
@@ -590,7 +601,7 @@
   // Segue o caminho da própria tela de Documentos: marca o arquivo na lista, abre Gerenciar › Renomear e digita o nome novo no campo.
   // Só navegação e preenchimento: NUNCA aperta o botão que confirma (OK/Salvar); a gravação é do botão do próprio Onvio ou da extensão
   // (Voltar e corrigir). Cada passo que não achar vira uma mensagem com o que viu (Copiar diagnóstico).
-  const ateMs = async (fn, ms, ativo) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!ativo()) return null; const x = fn(); if (x) return x; await esperaMs(250); } return null; };
+  const ateMs = async (fn, ms, ativo) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!ativo()) return null; const x = fn(); if (x) return x; await esperaMs(120); } return null; };
   const textosCurtos = (max = 14) => { const out = []; for (const n of textos(8000)) { const t = (n.nodeValue || '').replace(/\s+/g, ' ').trim(); if (t && t.length <= 30 && n.parentElement && visivelEl(n.parentElement) && !out.includes(t)) out.push(t); if (out.length >= max) break; } return out; };
   async function abrirRascunho() {
     const a = barra.alvo, gen = barra.gen, ativo = () => !!barra && barra.alvo === a && barra.gen === gen;
@@ -629,51 +640,72 @@
       }
       return null;
     };
-    let cx = null, escolhido = false, pecaQueMarcou = null;
-    for (let tentativa = 0; tentativa < 3 && !escolhido && ativo(); tentativa++) {
-      let antesEl = null, antesTopo = null, estavel = 0, el = null;
-      for (let t = 0; t < 30 && ativo() && estavel < 4; t++) {                 // 4 leituras seguidas iguais (1,6 s) = a lista assentou
-        el = acharNaTela(a.destaque, false); const topo = el ? Math.round(retangulo(el).top) : null;
-        estavel = el && el === antesEl && topo === antesTopo ? estavel + 1 : 0;
-        antesEl = el; antesTopo = topo; if (estavel < 4) await esperaMs(400);
-      }
-      if (!ativo()) return;
-      if (!el || !el.isConnected) return falha('Não consegui fixar a linha do arquivo na lista (ela continuou mudando).');
-      barra.el = el; posicionar();
-      const ach = caixaPorPosicao(el); d.caixa = !!ach;
-      if (!ach) return falha('Achei o arquivo, mas não achei a caixa de marcar dele na lista.');
-      cx = ach.el;
-      pecaQueMarcou = null;
-      if (estadoGeral(cx) !== true) {
-        // o campo pode estar escondido com um desenho por cima: tenta a caixa, o desenho/contêiner e cada peça visível dentro dele, até marcar
-        const pai = cx.closest('label') || cx.parentElement || cx;
-        const pecas = [...new Set([cx, pai, ...[...pai.querySelectorAll('*')].filter(e => e !== cx && visivelEl(e))])];
-        for (const peca of pecas) { if (!ativo()) return; if (peca === cx && cx.matches('input[type="checkbox"]') && !visivelEl(cx)) continue; clicarNavegacao(peca); await esperaMs(400); const st = estadoGeral(cx); if (st === true || st === null) { pecaQueMarcou = peca; break; } }
-        if (estadoGeral(cx) === false) return falha('Cliquei na caixa do arquivo, mas ela não ficou marcada.');
-      }
-      await esperaMs(500); if (!ativo()) return;
-      // a linha marcada ainda é a do arquivo? (a caixa mais perto do nome AGORA é a que marcamos)
-      const agora = acharNaTela(a.destaque, false), ainda = agora && caixaPorPosicao(agora);
-      if (ainda && ainda.el === cx) { escolhido = true; barra.caixaMarcada = cx; const peca = pecaQueMarcou; barra.desmarcarCaixa = () => { if (peca && cx.isConnected && estadoGeral(cx) !== false) clicarNavegacao(peca); }; }       // só desmarca o que a extensão marcou, pela mesma peça
-      else { if (pecaQueMarcou) clicarNavegacao(pecaQueMarcou); await esperaMs(400); }       // a lista mexeu: desmarca e tenta de novo
-    }
-    if (!escolhido) return falha('A lista do Onvio continuou mudando e não consegui marcar o arquivo certo.');
-    if (!ativo()) return;
-    estadoBusca('', 'Abrindo Gerenciar…');
-    const ger = acharItem(ver.ehMenuGerenciar); d.gerenciar = !!ger;
-    if (!ger) return falha('Achei o arquivo, mas não achei o menu Gerenciar.');
-    const antes = new Set(textosCurtos(600));
-    clicarNavegacao(ger); await esperaMs(600); if (!ativo()) return;
-    d.itens = textosCurtos(600).filter(t => !antes.has(t)).slice(0, 14);      // só o que apareceu ao abrir o Gerenciar
-    estadoBusca('', 'Abrindo Renomear…');
-    const item = await ateMs(() => acharItem(ver.ehItemRenomear), 3000, ativo); d.renomear = !!item;
-    if (!ativo()) return;
-    if (!item) return falha('Abri Gerenciar, mas não achei a opção Renomear.');
-    clicarNavegacao(item);
+    // Rápido e certo (0.43.1): segue no ritmo curto, mas confere no fim. Se o Renomear abrir com o nome de OUTRO arquivo (a lista do Gestão
+    // se reordenou depois da conferência), cancela, desmarca e seleciona de novo, até 3 vezes. Nunca confirma nada.
     const atualSemExt = a.rascunho.atual.replace(/\.[a-z0-9]{1,5}$/i, '');
-    const campo = await ateMs(() => [...elementos()].find(e => e.tagName === 'INPUT' && visivelEl(e) && !e.disabled && /^(text|)$/i.test(e.getAttribute('type') || '') && (ver.normalizar(e.value) === ver.normalizar(a.rascunho.atual) || ver.normalizar(e.value) === ver.normalizar(atualSemExt))), 6000, ativo);
-    d.campo = !!campo;
-    if (!ativo()) return;
+    const ehCampoNome = e => e.tagName === 'INPUT' && visivelEl(e) && !e.disabled && /^(text|)$/i.test(e.getAttribute('type') || '');
+    const casaNomeAtual = e => ver.normalizar(e.value) === ver.normalizar(a.rascunho.atual) || ver.normalizar(e.value) === ver.normalizar(atualSemExt);
+    let campo = null;
+    for (let rodada = 0; rodada < 3 && !campo; rodada++) {
+      let cx = null, escolhido = false, pecaQueMarcou = null;
+      for (let tentativa = 0; tentativa < 3 && !escolhido && ativo(); tentativa++) {
+        let antesEl = null, antesTopo = null, estavel = 0, el = null;
+        for (let t = 0; t < 50 && ativo() && estavel < 3; t++) {                 // 3 leituras seguidas iguais (0,75 s) = a lista assentou (antes 1,6 s)
+          el = acharNaTela(a.destaque, false); const topo = el ? Math.round(retangulo(el).top) : null;
+          estavel = el && el === antesEl && topo === antesTopo ? estavel + 1 : 0;
+          antesEl = el; antesTopo = topo; if (estavel < 3) await esperaMs(250);
+        }
+        if (!ativo()) return;
+        if (!el || !el.isConnected) return falha('Não consegui fixar a linha do arquivo na lista (ela continuou mudando).');
+        barra.el = el; posicionar();
+        const ach = caixaPorPosicao(el); d.caixa = !!ach;
+        if (!ach) return falha('Achei o arquivo, mas não achei a caixa de marcar dele na lista.');
+        cx = ach.el;
+        pecaQueMarcou = null;
+        if (estadoGeral(cx) !== true) {
+          // o campo pode estar escondido com um desenho por cima: tenta a caixa, o desenho/contêiner e cada peça visível dentro dele, até marcar
+          const pai = cx.closest('label') || cx.parentElement || cx;
+          const pecas = [...new Set([cx, pai, ...[...pai.querySelectorAll('*')].filter(e => e !== cx && visivelEl(e))])];
+          for (const peca of pecas) { if (!ativo()) return; if (peca === cx && cx.matches('input[type="checkbox"]') && !visivelEl(cx)) continue; clicarNavegacao(peca); await esperaMs(250); const st = estadoGeral(cx); if (st === true || st === null) { pecaQueMarcou = peca; break; } }
+          if (estadoGeral(cx) === false) return falha('Cliquei na caixa do arquivo, mas ela não ficou marcada.');
+        }
+        await esperaMs(300); if (!ativo()) return;
+        // a linha marcada ainda é a do arquivo? (a caixa mais perto do nome AGORA é a que marcamos)
+        const agora = acharNaTela(a.destaque, false), ainda = agora && caixaPorPosicao(agora);
+        if (ainda && ainda.el === cx) { escolhido = true; barra.caixaMarcada = cx; const peca = pecaQueMarcou; barra.desmarcarCaixa = () => { if (peca && cx.isConnected && estadoGeral(cx) !== false) clicarNavegacao(peca); }; }       // só desmarca o que a extensão marcou, pela mesma peça
+        else { if (pecaQueMarcou) clicarNavegacao(pecaQueMarcou); await esperaMs(300); }       // a lista mexeu: desmarca e tenta de novo
+      }
+      if (!escolhido) return falha('A lista do Onvio continuou mudando e não consegui marcar o arquivo certo.');
+      if (!ativo()) return;
+      estadoBusca('', 'Abrindo Gerenciar…');
+      const ger = acharItem(ver.ehMenuGerenciar); d.gerenciar = !!ger;
+      if (!ger) return falha('Achei o arquivo, mas não achei o menu Gerenciar.');
+      const antes = new Set(textosCurtos(600));
+      clicarNavegacao(ger); await esperaMs(250); if (!ativo()) return;
+      d.itens = textosCurtos(600).filter(t => !antes.has(t)).slice(0, 14);      // só o que apareceu ao abrir o Gerenciar
+      estadoBusca('', 'Abrindo Renomear…');
+      const item = await ateMs(() => acharItem(ver.ehItemRenomear), 3000, ativo); d.renomear = !!item;
+      if (!ativo()) return;
+      if (!item) return falha('Abri Gerenciar, mas não achei a opção Renomear.');
+      clicarNavegacao(item);
+      const tAbriu = Date.now();
+      const achado = await ateMs(() => {
+        const ins = [...elementos()].filter(ehCampoNome), bom = ins.find(casaNomeAtual);
+        if (bom) return { campo: bom };
+        const outro = Date.now() - tAbriu > 400 && acharItem(ver.ehCancelar) && ins.find(e => e.value);
+        return outro ? { outro } : null;
+      }, 6000, ativo);
+      d.campo = !!(achado && achado.campo);
+      if (!ativo()) return;
+      if (achado && achado.campo) { campo = achado.campo; break; }
+      if (!(achado && achado.outro) || rodada === 2) break;
+      estadoBusca('', 'A lista mudou: selecionando o arquivo de novo…');
+      const c = acharItem(ver.ehCancelar); if (c) clicarNavegacao(c);
+      await esperaMs(150);
+      if (barra.desmarcarCaixa) { try { barra.desmarcarCaixa(); } catch (e) { /* tela mudou */ } barra.desmarcarCaixa = null; barra.caixaMarcada = null; }
+      await esperaMs(250); if (!ativo()) return;
+      barra.el = null;
+    }
     if (!campo) return falha('Abri Renomear, mas não achei o campo do nome.');
     const novo = ver.nomeParaCampo(campo.value, a.rascunho.atual, a.rascunho.novo), vv = campo.ownerDocument.defaultView || window;
     campo.focus(); Object.getOwnPropertyDescriptor(vv.HTMLInputElement.prototype, 'value').set.call(campo, novo);
@@ -753,8 +785,8 @@
     const gen = barra.gen = (barra.gen || 0) + 1, ativo = () => ativo0() && !!barra && barra.gen === gen;     // uma procura por vez
     if (laco) clearInterval(laco);
     Object.assign(barra, { t0: Date.now(), el: null, rolou: false, diag: '', pagina: 0, paginando: false, soExato: true, parecida: null });
-    procurar(); laco = setInterval(procurar, 500);
-    await esperaMs(2500);                                   // a grade termina de carregar
+    procurar(); laco = setInterval(procurar, 250);
+    await ateMs(() => barra && barra.el, 2500, ativo);      // a grade termina de carregar (sai antes se já achou)
     if (!ativo() || barra.el) return;
     const pag = lerPaginacao();
     if (!(pag && pag.total > 1)) setTimeout(() => { if (ativo() && barra && !barra.el) barra.soExato = false; }, 6000);
@@ -830,7 +862,7 @@
   async function roteiroNotif(alvo) {
     const id = ++roteiroId, ativo = () => !!barra && barra.alvo === alvo && id === roteiroId;
     const espera = ms => new Promise(r => setTimeout(r, ms));
-    const ate = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!ativo()) return null; const x = fn(); if (x) return x; await espera(300); } return null; };
+    const ate = async (fn, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (!ativo()) return null; const x = fn(); if (x) return x; await espera(150); } return null; };
     const e404 = () => ver.ehPagina404(textoProfundo());
     const caminho = u => { try { return new URL(u).pathname.replace(/\/+$/, ''); } catch (e) { return '?'; } };
     let aprendido = null; try { aprendido = (await chrome.storage.local.get('monitor-url-notif2'))['monitor-url-notif2'] || null; } catch (e) { /* sem storage */ }
@@ -855,7 +887,7 @@
     if (!item) return estadoBusca('no', `Abri Configurações, mas não achei as notificações do escritório. Clique nelas e procure pelo nome (já copiado). [detalhe: ${vistos.sombras} componentes, ${vistos.quadros} quadros]`);
     estadoBusca('', `Abrindo ${textoEl(item)}…`);
     const antes = location.href; clicarNavegacao(item);
-    await ate(() => location.href !== antes, 5000); await espera(500);
+    await ate(() => location.href !== antes, 5000); await espera(250);
     if (!ativo()) return;
     if ((location.href !== antes || deu404) && !e404()) {        // guarda o endereço verdadeiro da tela (e se ele só abre pelo menu)
       const mesma = aprendido && aprendido.url && caminho(aprendido.url) === aqui();
