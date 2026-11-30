@@ -40,18 +40,14 @@
     #vp[hidden],#hl[hidden],#cv[hidden]{display:none}
     /* aviso de "carregando" no topo da extensão enquanto ela prepara a tela do Onvio por baixo (Josué, 30/11/2026: "a extensão fica aberta enquanto
        mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
-    /* à esquerda, logo depois do título do painel (Josué, 30/11/2026: "chegue ela mais para a esquerda"); em tela mais estreita, embaixo do cabeçalho */
-    #cv{pointer-events:auto;position:fixed;top:14px;left:400px;display:flex;align-items:center;gap:10px;max-width:min(330px,calc(100vw - 32px));background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:8px 8px 8px 14px;box-shadow:0 8px 24px rgba(16,24,32,.35);font:13px/1.35 system-ui,-apple-system,"Segoe UI",sans-serif}
-    @media (max-width:1800px){#cv{top:78px;left:90px}}
-    /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema) */
-    #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 8px 24px rgba(16,24,32,.18)}
-    #cv[data-t="light"] .cvs{border-color:rgba(60,101,155,.25);border-top-color:#3C659B}
-    #cv[data-t="light"] button{border-color:#C9D3DC;color:#101820} #cv[data-t="light"] button:hover{background:#F5F8FA}
+    /* pequeno, logo ABAIXO do cabeçalho, alinhado ao conteúdo (Josué, 30/11/2026: "deixe a barra de carregamento menor, ela está em cima dos nomes"):
+       o título e o subtítulo mudam de tela para tela e ocupam a linha de cima, então o aviso não fica nela */
+    #cv{pointer-events:auto;position:fixed;top:68px;left:96px;display:flex;align-items:center;gap:8px;max-width:min(300px,calc(100vw - 32px));background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
     #cv #cvt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    #cv .cvs{flex:none;width:16px;height:16px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
+    #cv .cvs{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid rgba(140,198,236,.3);border-top-color:#8CC6EC;animation:cvg .9s linear infinite}
     @keyframes cvg{to{transform:rotate(360deg)}}
     @media (prefers-reduced-motion:reduce){#cv .cvs{animation:none;border-color:#8CC6EC}}
-    #cv button{flex:none;font:600 12px system-ui,sans-serif;height:26px;padding:0 12px;border-radius:999px;border:1px solid #3a4a58;background:transparent;color:#E8EDF2;cursor:pointer}
+    #cv button{flex:none;font:600 11px system-ui,sans-serif;height:20px;padding:0 9px;border-radius:999px;border:1px solid #3a4a58;background:transparent;color:#E8EDF2;cursor:pointer}
     #cv button:hover{background:#1E2831} #cv button:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
     #cv:not([hidden]) ~ #vp,#cv:not([hidden]) ~ #hl,#cv:not([hidden]) ~ .mk2{display:none}      /* os contornos do Onvio de baixo só aparecem quando a extensão sai */
     #vp.cima{bottom:auto;top:16px}
