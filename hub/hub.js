@@ -106,7 +106,7 @@ function alvoDe(k, r) {
       mudanca: tem ? `Ao corrigir, as opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}.` : '', destaque: r.nome, acao: tem ? 'Voltar e colocar no padrão' : '',
       semUrl: 'Ainda não sei o endereço da tela de notificações. No Onvio, abra Configurações › Notificações dos usuários do escritório e clique em um funcionário: a extensão aprende sozinha e, da próxima vez, vai direto.' };
   }
-  const ultimo = k === 'semEnvio' ? (r.dias === null ? 'nenhum registrado' : `há ${r.dias} dias (${r.fonte || 'arquivo'})`) : (r.data ? `${fmt(r.data)}, há ${r.dias} dias (${r.fonte || 'arquivo'})` : 'nenhum registrado');
+  const ultimo = k === 'semEnvio' ? (r.dias === null ? (r.desdeTreinoDias != null ? `nenhum desde o treinamento (${fmt(r.treinadoEm)})` : 'nenhum registrado') : `há ${r.dias} dias (${r.fonte || 'arquivo'})`) : (r.data ? `${fmt(r.data)}, há ${r.dias} dias (${r.fonte || 'arquivo'})` : 'nenhum registrado');
   return { k, id, titulo: k === 'semEnvio' ? 'Treinado sem envio' : 'Último uso do portal', url: verEmpresaUrl(r.cnpj),
     linhas: [['Empresa', empresaCnpj(r)], ...(k === 'semEnvio' && r.demanda && r.demanda.length ? [['Demanda', r.demanda.join(', ')]] : []), ['Último envio', ultimo]], mudanca: '', destaque: '', acao: '', semUrl: SEM_URL_EMPRESA };
 }
@@ -207,10 +207,10 @@ const TABS = {
     hint: 'Treinados, com demanda, sem envio recente no portal', setores: r => r.demanda,
     cols: [['Empresa'], ['CNPJ', 'num'], ['Treinado em', 'num col-sec'], ['Demanda'], ['Último envio', 'col-sec'], ['Situação'], ['', 'r']],
     row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), fmt(r.treinadoEm), r.demanda.map(sector).join(''),
-      r.dias === null ? '<span class="muted">nenhum registrado</span>' : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte || 'arquivo')}</span>`,
-      r.dias === null ? badge('Nenhum envio registrado', 's-late') : badge(`${r.dias} dias sem envio`, 's-warn'),
+      r.dias === null ? `<span class="muted">nenhum desde o treinamento${r.usoAnteriorDias != null ? ` · antes dele, há ${r.usoAnteriorDias} dias` : ''}</span>` : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte || 'arquivo')}</span>`,
+      r.dias === null ? badge(r.desdeTreinoDias != null ? `${r.desdeTreinoDias} dias sem usar desde o treinamento` : 'Nenhum envio registrado', 's-late') : badge(`${r.dias} dias sem envio`, 's-warn'),
       `<span style="display:inline-flex;gap:6px;align-items:center">${(cfg.avisados || {})[r.cnpj] ? `<small class="muted" title="Dia em que o rascunho do aviso foi aberto">aviso em ${fmt(cfg.avisados[r.cnpj])}</small>` : ''}<button type="button" class="btn btn-sm btn-acao" data-avisar="${esc(r.cnpj)}" title="Prepara o e-mail para o cliente no Zimbra (você confere e envia)">Avisar</button><button type="button" class="btn btn-sm" data-sil="${esc(r.cnpj)}" title="Não acompanhar esta empresa por um tempo (sem movimento, férias coletivas…)">Silenciar</button>${botaoVer('semEnvio', r)}</span>`],
-    step: r => [`Sem envio no portal · ${r.empresa}`, r.dias === null ? 'Treinado e sem nenhum uso do portal registrado' : `Última atividade do cliente há ${r.dias} dias (${r.fonte || 'arquivo'})`] },
+    step: r => [`Sem envio no portal · ${r.empresa}`, r.dias === null ? (r.desdeTreinoDias != null ? `Treinada em ${fmt(r.treinadoEm)} (há ${r.desdeTreinoDias} dias) e não usou o portal desde então` : 'Treinado e sem nenhum uso do portal registrado') : `Última atividade do cliente há ${r.dias} dias (${r.fonte || 'arquivo'})`] },
   notificacoes: { label: 'Notificações', icon: I.bellOff, sev: 's-soon', title: 'Funcionários com notificações fora do padrão',
     hint: 'Configuração de notificações diferente da do usuário modelo', setores: r => String(r.setor || '').split(', ').filter(Boolean),
     cols: [['Funcionário'], ['O que está diferente do padrão'], ['Situação'], ['', 'r']],
@@ -374,30 +374,33 @@ function ultimosEnvios() {
     if (!a) { const y = { ...x, empresa: nomeDoGrupo(k) || x.empresa }; porChave.set(k, y); lista.push(y); continue; }
     if (x.data && (!a.data || x.data > a.data)) { a.data = x.data; a.fonte = x.fonte; a.detalhe = x.detalhe; }
   }
-  const hoje = Date.now();
-  return lista.map(x => ({ ...x, treinada: raizes.has(raizDoCnpj(x.cnpj)), ...demandaDe(demandaHub && demandaHub.mapa, x.cnpj), dias: x.data ? Math.max(0, Math.floor((hoje - Date.parse(x.data + 'T00:00:00Z')) / 864e5)) : null }));
+  const hoje = Date.now(), treinoDe = new Map((cfg.trained || []).filter(t => t.treinadoEm).map(t => [raizDoCnpj(t.cnpj), t.treinadoEm]));
+  return lista.map(x => { const te = treinoDe.get(raizDoCnpj(x.cnpj)) || '', antes = !!(te && x.data && x.data < te); return { ...x, treinadoEm: te, antesTreino: antes, desdeTreinoDias: te ? Math.max(0, Math.floor((hoje - Date.parse(te + 'T00:00:00Z')) / 864e5)) : null,
+    treinada: raizes.has(raizDoCnpj(x.cnpj)), ...demandaDe(demandaHub && demandaHub.mapa, x.cnpj), dias: x.data ? Math.max(0, Math.floor((hoje - Date.parse(x.data + 'T00:00:00Z')) / 864e5)) : null }; });
 }
 function enviosHtml() {
   if (lendoSemDados() || !real()) return '<div class="empty"><b>Nada lido ainda.</b><p>Os últimos envios aparecem assim que as primeiras empresas forem lidas.</p></div>';
   const limite = cfg.diasSemEnvio;
   // Parada há mais do limite (ou sem registro) E o Hub diz que a empresa não tem demanda em nenhum setor: não é falta de uso, é falta de o que enviar.
-  const classe = r => (r.dias === null || r.dias > limite) && r.comDemanda === false ? 'semdem' : r.dias === null ? 'semreg' : r.dias > limite ? 'sem' : 'uso';
+  // uso de antes do treinamento não conta: a treinada que ainda não usou o portal depois do treino está "em carência" até passar o limite de dias
+  const classe = r => r.antesTreino ? (r.comDemanda === false ? 'semdem' : r.desdeTreinoDias > limite ? 'semreg' : 'novo')
+    : (r.dias === null || r.dias > limite) && r.comDemanda === false ? 'semdem' : r.dias === null ? 'semreg' : r.dias > limite ? 'sem' : 'uso';
   let base = ultimosEnvios();
   const q = term(); if (q) base = base.filter(r => `${r.empresa} ${r.cnpj} ${r.detalhe}`.toLowerCase().includes(q));
   if (state.soTreinadas) base = base.filter(r => r.treinada);
-  const cont = { uso: 0, sem: 0, semreg: 0, semdem: 0 }; base.forEach(r => cont[classe(r)]++);
+  const cont = { uso: 0, sem: 0, semreg: 0, semdem: 0, novo: 0 }; base.forEach(r => cont[classe(r)]++);
   const sel = state.envClasse || 'todas';
   let rows = sel === 'todas' ? base : base.filter(r => classe(r) === sel);
   rows.sort((a, b) => (b.dias ?? 1e6) - (a.dias ?? 1e6));         // quem está há mais tempo sem usar (ou sem registro) primeiro
   const lim = state.lim.envios || LIM, total = rows.length;
-  const sit = r => ({ uso: badge('Em uso', 's-ok'), sem: badge('Sem uso', 's-warn'), semreg: badge('Sem registro', 's-late'), semdem: badge('Sem demanda', 's-ok') })[classe(r)];
+  const sit = r => ({ uso: badge('Em uso', 's-ok'), sem: badge('Sem uso', 's-warn'), semreg: badge(r.antesTreino ? 'Sem uso desde o treino' : 'Sem registro', 's-late'), novo: badge(`Treinada há ${r.desdeTreinoDias} dias`, 's-pend'), semdem: badge('Sem demanda', 's-ok') })[classe(r)];
   const chip = (k, rot, n) => `<button type="button" data-env-classe="${k}" aria-pressed="${sel === k}">${rot} <small>${n}</small></button>`;
   const todasSolic = ssnap && ssnap.escopo === 'todas-v2';
   const nota = `Uso do portal = arquivo enviado pelo cliente ou atividade do cliente em Solicitações de Serviço${todasSolic ? ' (de todas as empresas)' : ' (por enquanto só das treinadas: a leitura das demais ainda não terminou)'}. Matriz e filiais contam como uma empresa só nas treinadas. Sem uso = mais de ${limite} dias. Sem registro = nenhum arquivo nem solicitação do cliente encontrados.${demandaHub ? ' Sem demanda = parada e sem tarefa em nenhum setor no Gestta (segundo o Hub): não entra nos alertas.' : ' Puxe do Hub para saber quais paradas não têm demanda.'}`;
   return `<div class="toolbar"><span class="grow">${base.length} empresa${base.length === 1 ? '' : 's'}</span>
-      <div class="seg" role="group" aria-label="Situação">${chip('todas', 'Todas', base.length)}${chip('uso', 'Em uso', cont.uso)}${chip('sem', 'Sem uso', cont.sem)}${chip('semreg', 'Sem registro', cont.semreg)}${demandaHub ? chip('semdem', 'Sem demanda', cont.semdem) : ''}</div>
+      <div class="seg" role="group" aria-label="Situação">${chip('todas', 'Todas', base.length)}${chip('uso', 'Em uso', cont.uso)}${chip('sem', 'Sem uso', cont.sem)}${chip('semreg', 'Sem registro', cont.semreg)}${cont.novo ? chip('novo', 'Recém-treinadas', cont.novo) : ''}${demandaHub ? chip('semdem', 'Sem demanda', cont.semdem) : ''}</div>
       <div class="seg" role="group" aria-label="Quais empresas"><button type="button" data-env-trein="0" aria-pressed="${!state.soTreinadas}">Todas as lidas</button><button type="button" data-env-trein="1" aria-pressed="${!!state.soTreinadas}">Só treinadas</button></div></div>
-    <section class="blk"><div class="blk-b">${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Treinada</th><th>Último uso</th><th>Há</th><th>Origem</th><th>Demanda</th><th>Situação</th><th></th></tr></thead><tbody>${rows.slice(0, lim).map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="num">${esc(formatCnpj(r.cnpj))}</td><td>${r.treinada ? badge('Sim', 's-ok') : '<span class="muted">—</span>'}</td><td class="num">${r.data ? fmt(r.data) : '<span class="muted">—</span>'}</td><td class="num">${r.dias === null ? '—' : r.dias + ' dias'}</td><td>${esc(r.fonte || '—')}${r.detalhe ? ` <span class="muted" title="${esc(r.detalhe)}">· ${esc(r.detalhe.length > 34 ? r.detalhe.slice(0, 33) + '…' : r.detalhe)}</span>` : ''}</td><td>${r.comDemanda === null ? '<span class="muted" title="O Hub não conhece a empresa ou a demanda ainda não foi puxada">—</span>' : r.comDemanda ? esc(r.setoresDemanda.join(', ')) : '<span class="muted">nenhuma</span>'}</td><td>${sit(r)}</td><td class="r">${botaoVer('envios', r)}</td></tr>`).join('')}</tbody></table></div><div class="tbl-foot"><span>${Math.min(rows.length, lim)} de ${total}${total > lim ? ` · <button class="btn btn-sm" data-mais="envios" type="button">Mostrar mais ${LIM}</button>` : ''}</span><span style="max-width:62ch;text-align:right">${esc(nota)}</span></div>` : '<div class="empty"><b>Nada neste filtro.</b></div>'}</div></section>`;
+    <section class="blk"><div class="blk-b">${rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Treinada</th><th>Último uso</th><th>Há</th><th>Origem</th><th>Demanda</th><th>Situação</th><th></th></tr></thead><tbody>${rows.slice(0, lim).map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="num">${esc(formatCnpj(r.cnpj))}</td><td>${r.treinada ? badge('Sim', 's-ok') : '<span class="muted">—</span>'}</td><td class="num">${r.data ? fmt(r.data) + (r.antesTreino ? ' <span class="muted" title="Uso de antes do treinamento: não conta">· antes do treino</span>' : '') : '<span class="muted">—</span>'}</td><td class="num">${r.dias === null ? '—' : r.dias + ' dias'}</td><td>${esc(r.fonte || '—')}${r.detalhe ? ` <span class="muted" title="${esc(r.detalhe)}">· ${esc(r.detalhe.length > 34 ? r.detalhe.slice(0, 33) + '…' : r.detalhe)}</span>` : ''}</td><td>${r.comDemanda === null ? '<span class="muted" title="O Hub não conhece a empresa ou a demanda ainda não foi puxada">—</span>' : r.comDemanda ? esc(r.setoresDemanda.join(', ')) : '<span class="muted">nenhuma</span>'}</td><td>${sit(r)}</td><td class="r">${botaoVer('envios', r)}</td></tr>`).join('')}</tbody></table></div><div class="tbl-foot"><span>${Math.min(rows.length, lim)} de ${total}${total > lim ? ` · <button class="btn btn-sm" data-mais="envios" type="button">Mostrar mais ${LIM}</button>` : ''}</span><span style="max-width:62ch;text-align:right">${esc(nota)}</span></div>` : '<div class="empty"><b>Nada neste filtro.</b></div>'}</div></section>`;
 }
 // Nenhuma treinada sem envio: mostra POR QUE (cada empresa com a última atividade e de onde veio), para dar para conferir a leitura.
 function emDiaHtml() {
@@ -411,7 +414,7 @@ function emDiaHtml() {
   const emDia = lista.filter(r => r.dias !== null && r.dias <= cfg.diasSemEnvio).length + semDem;
   const titulo = emDia === lista.length ? (lista.length === 1 ? `A empresa treinada usou o portal nos últimos ${cfg.diasSemEnvio} dias.` : `Todas as ${lista.length} empresas treinadas usaram o portal nos últimos ${cfg.diasSemEnvio} dias.`) : `Nenhuma empresa para acompanhar agora: ${emDia - semDem} de ${lista.length} usaram o portal nos últimos ${cfg.diasSemEnvio} dias${semDem ? `, ${semDem} estão paradas mas sem demanda (segundo o Hub)` : ''} e as outras estão silenciadas ou em carência desde o treinamento.`;
   return `<div class="empty"><b>${titulo}</b><p>Confira abaixo a última atividade de cada uma e de onde veio (arquivo enviado ou Solicitação de Serviço).</p></div>
-    <div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Última atividade</th><th>Situação</th></tr></thead><tbody>${lista.map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="num">${esc(formatCnpj(r.cnpj))}</td><td>${r.dias === null ? '<span class="muted">nenhuma registrada</span>' : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte)}</span>`}</td><td>${silenciadas.has(r.cnpj) ? badge('Silenciada', 's-warn') : r.dias === null ? badge('Carência desde o treinamento', 's-warn') : badge('Em dia', 's-ok')}</td></tr>`).join('')}</tbody></table></div>
+    <div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Última atividade</th><th>Situação</th></tr></thead><tbody>${lista.map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="num">${esc(formatCnpj(r.cnpj))}</td><td>${r.dias === null ? `<span class="muted">${r.desdeTreinoDias != null ? `nenhuma desde o treinamento (há ${r.desdeTreinoDias} dias)` : 'nenhuma registrada'}</span>` : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte)}</span>`}</td><td>${silenciadas.has(r.cnpj) ? badge('Silenciada', 's-warn') : r.dias === null ? badge('Carência desde o treinamento', 's-warn') : badge('Em dia', 's-ok')}</td></tr>`).join('')}</tbody></table></div>
     ${avisos.length ? `<p class="note-txt">${avisos.map(esc).join(' ')}</p>` : ''}`;
 }
 function blockHtml(k) {

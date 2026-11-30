@@ -63,10 +63,16 @@ export function demandaDe(mapa, cnpj) {
   return { comDemanda: l.length > 0, setoresDemanda: l };
 }
 
-/** Situação de TODAS as treinadas: dias desde a última atividade do cliente (arquivo ou Solicitação), de onde veio, ou null se não há registro. */
+/**
+ * Situação de TODAS as treinadas: dias desde a última atividade do cliente (arquivo ou Solicitação) **depois do treinamento**, de onde veio,
+ * ou null se não há registro. Uso de antes do treinamento não conta (0.38.0; Josué, 30/11/2026: "a empresa foi treinada recentemente… a extensão
+ * é para ver quando a empresa foi treinada, registrar, e se nunca usaram desde o treinamento mostrar"): sem uso depois do treino, `dias` é null,
+ * `semUsoDesdeTreino` é true e `desdeTreinoDias` conta a partir da data do treinamento (`usoAnteriorDias` = o último uso de antes, só informação).
+ * Sem data de treinamento, todo uso vale.
+ */
 export function statusEnvio(docs, trained, now = new Date(), solic = {}, demanda = null) {
-  const ultimo = new Map(), fonte = new Map();
-  const marca = (cnpj, t, f) => { const k = raizDoCnpj(cnpj); if (!ultimo.has(k) || t > ultimo.get(k)) { ultimo.set(k, t); fonte.set(k, f); } };
+  const usos = new Map();      // raiz -> [{ t, f }]
+  const marca = (cnpj, t, f) => { const k = raizDoCnpj(cnpj); if (!usos.has(k)) usos.set(k, []); usos.get(k).push({ t, f }); };
   for (const d of docs) {
     if (d.origem !== 'cliente') continue;
     const t = utcDay(d.data); if (t === null) continue;
@@ -74,11 +80,16 @@ export function statusEnvio(docs, trained, now = new Date(), solic = {}, demanda
   }
   // Solicitações de Serviço: qualquer ação do cliente (abrir, responder, lançar rubrica) mostra que ele usa o portal. { cnpj: 'AAAA-MM-DD' }
   for (const [cnpj, iso] of Object.entries(solic || {})) { const t = utcDay(iso); if (t !== null) marca(cnpj, t, 'solicitação'); }
+  const maisRecente = lista => lista.reduce((m, u) => (!m || u.t > m.t || (u.t === m.t && u.f === 'arquivo') ? u : m), null);
   const feitos = new Set();      // treinadas do mesmo grupo (Atacapet, RB, YB) são uma empresa só: a primeira vale
   return trained.filter(t => { const k = raizDoCnpj(t.cnpj); if (feitos.has(k)) return false; feitos.add(k); return true; }).map(t => {
-    const k = raizDoCnpj(t.cnpj), last = ultimo.get(k);
-    const dias = last === undefined ? null : Math.floor((today(now) - last) / DAY);
-    return { empresa: t.empresa, cnpj: t.cnpj, treinadoEm: t.treinadoEm, demanda: t.demanda || [], dias, fonte: dias === null ? '' : fonte.get(k), ...demandaDe(demanda, t.cnpj) };
+    const k = raizDoCnpj(t.cnpj), todos = usos.get(k) || [], treino = t.treinadoEm ? utcDay(t.treinadoEm) : null;
+    const depois = treino === null ? todos : todos.filter(u => u.t >= treino), antes = treino === null ? [] : todos.filter(u => u.t < treino);
+    const last = maisRecente(depois), ant = maisRecente(antes);
+    const dias = last ? Math.floor((today(now) - last.t) / DAY) : null;
+    return { empresa: t.empresa, cnpj: t.cnpj, treinadoEm: t.treinadoEm, demanda: t.demanda || [], dias, fonte: last ? last.f : '',
+      semUsoDesdeTreino: !last && treino !== null, desdeTreinoDias: treino !== null ? Math.max(0, Math.floor((today(now) - treino) / DAY)) : null,
+      usoAnteriorDias: ant ? Math.floor((today(now) - ant.t) / DAY) : null, ...demandaDe(demanda, t.cnpj) };
   });
 }
 
