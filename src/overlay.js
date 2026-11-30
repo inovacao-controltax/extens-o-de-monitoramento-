@@ -40,10 +40,8 @@
     #vp[hidden],#hl[hidden],#cv[hidden]{display:none}
     /* aviso de "carregando" no topo da extensão enquanto ela prepara a tela do Onvio por baixo (Josué, 30/11/2026: "a extensão fica aberta enquanto
        mexe no Onvio, e aparece alguma coisa mostrando que está carregando"); o quadro do canto só aparece quando ele some */
-    /* colado nos setores, à esquerda deles (Josué, 30/11/2026: "ainda está tampando, chegue ele mais pra perto dos setores"): os setores ficam a ~1070 px do lado direito da tela, então o aviso termina 1080 px da direita, longe do título e do subtítulo; em tela de até
-       1800 px desce para baixo do cabeçalho, à esquerda, para não cobrir os setores */
+    /* colado nos setores, à esquerda deles (Josué, 30/11/2026: "ainda está tampando, chegue ele mais pra perto dos setores"): os setores ficam a ~1070 px do lado direito da tela, então o aviso termina 1080 px da direita, longe do título e do subtítulo; */
     #cv{pointer-events:auto;position:fixed;top:20px;right:1080px;display:flex;align-items:center;gap:8px;max-width:200px;background:#101820;color:#fff;border:1px solid #3C659B;border-radius:999px;padding:3px 3px 3px 10px;box-shadow:0 4px 14px rgba(16,24,32,.3);font:12px/1.3 system-ui,-apple-system,"Segoe UI",sans-serif}
-    @media (max-width:1800px){#cv{top:78px;left:90px;right:auto}}
     /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema); as regras ficam DEPOIS das de #cv e valem mais (atributo) */
     #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 4px 14px rgba(16,24,32,.18)}
     #cv[data-t="light"] .cvs{border-color:rgba(60,101,155,.25);border-top-color:#3C659B}
@@ -188,11 +186,16 @@
   let cabecalho = null;
   function posicionarAviso() {
     if (!cabecalho) return;
-    const w = cv.offsetWidth || 200, vao = cabecalho.seg - cabecalho.fim;
-    // perto dos setores, com 28 px de folga (Josué, 30/11/2026: "deixe ele mais pro lado dos setores"); não passa do fim do título
-    if (vao >= w + 40) { cv.style.top = '20px'; cv.style.right = 'auto'; cv.style.left = Math.round(Math.max(cabecalho.fim + 12, cabecalho.seg - w - 28)) + 'px'; }
-    else { cv.style.top = '78px'; cv.style.right = 'auto'; cv.style.left = '90px'; }
+    // SEMPRE no vão entre o título e os setores (Josué, 30/11/2026: "é para deixar ele nesse espaço entre os setores e o nome"; nunca embaixo
+    // do cabeçalho): encolhe para caber (o texto é cortado com reticências) e fica perto dos setores, com 14 px de folga
+    const folga = 14, vao = cabecalho.seg - cabecalho.fim;
+    const maxW = Math.max(110, Math.min(200, vao - 2 * folga));
+    cv.style.maxWidth = maxW + 'px';
+    const w = Math.min(cv.offsetWidth || maxW, maxW);
+    cv.style.top = '20px'; cv.style.right = 'auto';
+    cv.style.left = Math.round(Math.max(cabecalho.fim + 8, cabecalho.seg - folga - w)) + 'px';
   }
+
   const aplicarTema = t => { cv.dataset.t = t === 'light' || t === 'dark' ? t : (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'); };
   aplicarTema(null);
   try {
