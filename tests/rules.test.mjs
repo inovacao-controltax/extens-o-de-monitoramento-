@@ -95,3 +95,24 @@ test('pastas fora do padrão: guarda se o Onvio diz que a pasta está vazia (0 a
   const r = checkPastas(docs, { allowedFolders: ['Fiscal'] });
   assert.deepEqual(r.map(x => [x.empresa, x.vazia, x.podeExcluir, x.pastaId]), [['A', true, true, 'p1'], ['B', false, true, 'p2'], ['C', null, null, 'p3']]);
 });
+
+// Uso de antes do treinamento não conta (Josué, 30/11/2026): a empresa treinada há 33 dias e com último uso há 142 dias não está "142 dias sem envio"
+import { statusEnvio as statusEnvioT, checkSemEnvio as checkSemEnvioT } from '../src/rules.js';
+test('treinamento: uso anterior ao treinamento não conta, e os dias vêm do treinamento', () => {
+  const agora = new Date('2026-11-30T12:00:00Z');
+  const t = [{ empresa: 'Clean Tec', cnpj: '11227086000106', treinadoEm: '2026-10-28', demanda: ['Pessoal'] }];
+  const r = statusEnvioT([], t, agora, { '11227086000106': '2026-07-11' })[0];      // último uso em 11/07, treinada em 28/10
+  assert.equal(r.dias, null);
+  assert.equal(r.semUsoDesdeTreino, true);
+  assert.equal(r.desdeTreinoDias, 33);
+  assert.equal(r.usoAnteriorDias, 142);
+  const cfg = { diasSemEnvio: 90 };
+  assert.equal(checkSemEnvioT([], t, cfg, agora, { '11227086000106': '2026-07-11' }).length, 0, 'treinada há 33 dias não é alerta de 90');
+  assert.equal(checkSemEnvioT([], t, { diasSemEnvio: 30 }, agora, { '11227086000106': '2026-07-11' }).length, 1, 'passado o limite sem usar desde o treino, vira alerta');
+  const usou = statusEnvioT([], t, agora, { '11227086000106': '2026-11-10' })[0];      // usou depois do treinamento
+  assert.equal(usou.dias, 20);
+  assert.equal(usou.semUsoDesdeTreino, false);
+  const semData = statusEnvioT([], [{ ...t[0], treinadoEm: '' }], agora, { '11227086000106': '2026-07-11' })[0];
+  assert.equal(semData.dias, 142, 'sem data de treinamento, todo uso vale');
+  assert.equal(semData.desdeTreinoDias, null);
+});
