@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listarEquipe, caminhosBooleanos, diagnosticarNotificacoes, textoRelatorioNotificacoes, precisaRapida, mesclarEmpresas, classificarAutores, fetcherComFallback, precisaColetar, resumirChamadas, rotulo, lerResposta, API, leituraPermitida, guardar, perfilDaSessao, listarClientes, filhosDe, origemDoDocumento, lerEmpresa, coletar, podeIncremental, baseIncremental, diagnosticar, textoDoRelatorio, camposDe, AuthError } from '../src/onvio-reader.js';
+import { listarEquipe, caminhosBooleanos, diagnosticarNotificacoes, textoRelatorioNotificacoes, precisaRapida, mesclarEmpresas, classificarAutores, fetcherComFallback, precisaColetar, resumirChamadas, rotulo, lerResposta, API, leituraPermitida, guardar, perfilDaSessao, listarClientes, filhosDe, origemDoDocumento, lerEmpresa, coletar, planoLeitura, baseIncremental, marcaPasta, diagnosticar, textoDoRelatorio, camposDe, AuthError } from '../src/onvio-reader.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
 import { analyze } from '../src/rules.js';
 
@@ -728,43 +728,77 @@ test('"ver no portal": a leitura guarda o endereço que o Onvio dá para cada pa
   assert.equal(c.ver.F, '/staff/#/documents/F'); assert.equal(c.verEmpresa['11222333000181'], '/staff/#/documents/P');
 });
 
-// ---- leitura incremental (0.43.7) ----
-const comDatas = () => { const c = cenario(); c.projetos.f1 = [{ id: 'pP', name: 'Pessoal', modifiedDate: '2026-11-21T10:00:00Z' }, { id: 'pF', name: 'Fiscal', modifiedDate: '2026-11-21T10:00:00Z' }]; return c; };
-test('incremental: departamento com a mesma data não é aberto de novo e os arquivos vêm da leitura anterior', async () => {
-  const c = comDatas(), f = fakeApi(c);
-  const cli = { nome: 'Alfa', cnpj: '11222333000181', ids: ['f1'] };
-  const r1 = await lerEmpresa(f, cli, { conhecidas: ['Pessoal', 'Fiscal'] });
-  assert.deepEqual(Object.keys(r1.mods).sort(), ['pF', 'pP']);
-  c.projetos.f1[1].modifiedDate = '2026-11-22T09:00:00Z';           // só o Fiscal mudou
-  c.filhos.pF = [arq('a4', 'novo.pdf')];
-  const g = fakeApi(c);
-  const r2 = await lerEmpresa(g, cli, { conhecidas: ['Pessoal', 'Fiscal'], antes: { raiz: false, mods: r1.mods, docs: r1.docs } });
-  assert.equal(r2.reaproveitados, 1);
-  assert.equal(g.pedidos.some(u => u.includes('Projects/pP') || u.includes('Folders/d1')), false);
-  assert.deepEqual(r2.docs.map(d => [d.pasta, d.arquivo]).sort(), [['Fiscal', 'novo.pdf'], ['Pessoal', 'folha.pdf'], ['Pessoal/2026', '2026-11 - FOLHA - x.pdf']]);
+// ---- leitura incremental (0.43.7 e 0.43.8) ----
+const T = '2026-11-21T10:00:00Z';
+const comDatas = () => { const c = cenario(); c.projetos.f1 = [{ id: 'pP', name: 'Pessoal', modifiedDate: T }, { id: 'pF', name: 'Fiscal', modifiedDate: T }];
+  c.filhos.pP = [pasta('d1', '2026'), pasta('d0', '2025'), arq('a1', 'folha.pdf', { createdBy: { userType: 'ClientUser' } })];
+  c.filhos.pP[0].modifiedDate = T; c.filhos.pP[1].modifiedDate = T; c.filhos.d0 = [arq('a0', 'velho.pdf')]; return c; };
+const cli = { nome: 'Alfa', cnpj: '11222333000181', ids: ['f1'] };
+const ler = (f, antes) => lerEmpresa(f, cli, { conhecidas: ['Pessoal', 'Fiscal'], antes });
+const lidas = g => g.pedidos.filter(u => /children/.test(u)).map(u => /(Projects|Folders)\/([^/]+)/.exec(u)[2]).sort();
+test('incremental: departamento com a mesma marca não é aberto e os arquivos vêm da leitura anterior', async () => {
+  const c = comDatas(), r1 = await ler(fakeApi(c));
+  assert.deepEqual(Object.keys(r1.marcas).sort(), ['d0', 'd1', 'pF', 'pP']);
+  c.projetos.f1[1].modifiedDate = '2026-11-22T09:00:00Z'; c.filhos.pF = [arq('a4', 'novo.pdf')];      // só o Fiscal mudou
+  const g = fakeApi(c), r2 = await ler(g, { marcas: r1.marcas, docs: r1.docs, reusar: true });
+  assert.deepEqual(lidas(g), ['pF']);
+  assert.deepEqual(r2.docs.map(d => [d.pasta, d.arquivo]).sort(), [['Fiscal', 'novo.pdf'], ['Pessoal', 'folha.pdf'], ['Pessoal/2025', 'velho.pdf'], ['Pessoal/2026', '2026-11 - FOLHA - x.pdf']]);
 });
-test('incremental: coletar usa a base por empresa e devolve as datas para a próxima', async () => {
+test('incremental: dentro do departamento que mudou, só a subpasta que mudou é aberta (com pastas)', async () => {
+  const c = comDatas(), r1 = await ler(fakeApi(c));
+  c.projetos.f1[0].modifiedDate = '2026-11-23T09:00:00Z'; c.filhos.pP[0].modifiedDate = '2026-11-23T09:00:00Z'; c.filhos.d1 = [...c.filhos.d1, arq('a9', '11-2026 FOLHA.pdf')];
+  const g = fakeApi(c), r2 = await ler(g, { marcas: r1.marcas, docs: r1.docs, reusar: true, pastas: true });
+  assert.deepEqual(lidas(g), ['d1', 'pP']);                       // 2025 e Fiscal vêm da leitura anterior
+  assert.equal(r2.docs.filter(d => d.arquivo).length, 5);
+  const h = fakeApi(c); await ler(h, { marcas: r1.marcas, docs: r1.docs, reusar: true });      // sem a medição das subpastas: abre o departamento todo
+  assert.deepEqual(lidas(h), ['d0', 'd1', 'pP']);
+});
+test('incremental: pasta movida ou renomeada (outro caminho) e irmãs com o mesmo nome são lidas', async () => {
+  const c = comDatas(), r1 = await ler(fakeApi(c));
+  c.projetos.f1[0].modifiedDate = '2026-11-23T09:00:00Z'; c.filhos.pP[1] = { ...c.filhos.pP[1], name: '2025 antigo' };
+  const g = fakeApi(c); await ler(g, { marcas: r1.marcas, docs: r1.docs, reusar: true, pastas: true });
+  assert.ok(lidas(g).includes('d0'));
+  c.filhos.pP[1] = { ...c.filhos.pP[1], name: '2026' };           // duas "2026"
+  const h = fakeApi(c); const r = await ler(h, { marcas: r1.marcas, docs: r1.docs, reusar: true, pastas: true });
+  assert.ok(lidas(h).includes('d1') && lidas(h).includes('d0'));
+  assert.equal(r.docs.filter(d => d.arquivo === '2026-11 - FOLHA - x.pdf').length, 1);
+});
+test('conferência: pasta com a mesma data e outro conteúdo (arquivo apagado) conta como diferente', async () => {
+  const c = comDatas(), r1 = await ler(fakeApi(c));
+  c.filhos.d0 = [];                                               // apagado sem a data mudar
+  const r2 = await ler(fakeApi(c), { marcas: r1.marcas, docs: r1.docs, conferir: true });
+  assert.ok(r2.confere.diferentes >= 1); assert.ok(r2.confere.iguais >= 1);
+  assert.equal(r2.docs.some(d => d.arquivo === 'velho.pdf'), false);    // a inteira traz o que está lá agora
+  const r3 = await ler(fakeApi(comDatas()), { marcas: r1.marcas, docs: r1.docs, conferir: true });
+  assert.equal(r3.confere.diferentes, 0);
+  const r4 = await ler(fakeApi(c), { marcas: r1.marcas, docs: r1.docs, reusar: true, pastas: true, amostra: () => true });   // amostra: lê e confere
+  assert.ok(r4.confere.diferentes >= 1); assert.equal(r4.docs.some(d => d.arquivo === 'velho.pdf'), false);
+});
+test('incremental: coletar usa a base por empresa e devolve as marcas para a próxima', async () => {
   const c = comDatas(), clientes = (await listarClientes(fakeApi(c))).clientes;
   const r1 = await coletar(fakeApi(c), clientes, { conhecidas: ['Pessoal', 'Fiscal'] });
-  assert.ok(r1.modProj['11222333000181']);
-  const base = baseIncremental({ docs: r1.docs, modProj: r1.modProj, ver: r1.ver });
-  const g = fakeApi(c);
-  const r2 = await coletar(g, clientes, { conhecidas: ['Pessoal', 'Fiscal'], base });
-  assert.equal(r2.qualidade.incremental, true);
-  assert.ok(r2.qualidade.reaproveitados >= 2);
+  assert.ok(r1.marcas['11222333000181']);
+  const base = baseIncremental({ docs: r1.docs, marcas: r1.marcas, ver: r1.ver }, { modo: 'reusar', pastas: true }, { amostra: () => false });
+  const g = fakeApi(c), r2 = await coletar(g, clientes, { conhecidas: ['Pessoal', 'Fiscal'], base });
+  assert.equal(r2.qualidade.modo, 'reusar'); assert.ok(r2.qualidade.reaproveitados >= 2);
   assert.deepEqual(r2.docs.map(d => d.arquivo).sort(), r1.docs.map(d => d.arquivo).sort());
   assert.equal(g.pedidos.some(u => u.includes('Projects/pP')), false);
+  assert.deepEqual(Object.keys(r2.marcas['11222333000181']).sort(), Object.keys(r1.marcas['11222333000181']).sort());
 });
-test('incremental: só com leitura inteira recente, datas confiáveis e equipe', () => {
+test('plano da leitura: inteira, conferir ou reusar', () => {
   const agora = Date.parse('2026-12-01T12:00:00Z'), eq = new Set(['x']);
-  const ok = { fonte: 'onvio', modProj: { a: { r: 0, m: { p: 1 } } }, inteiraEm: agora - 3600e3, datasInteira: { projetos: 500, projetosOk: 499 }, qualidade: { autores: { metodo: 'equipe' } } };
-  assert.equal(podeIncremental(ok, { agora, equipeIds: eq }).ok, true);
-  assert.equal(podeIncremental({ ...ok, inteiraEm: agora - 25 * 3600e3 }, { agora, equipeIds: eq }).motivo, 'inteira-velha');
-  assert.equal(podeIncremental({ ...ok, datasInteira: { projetos: 500, projetosOk: 480 } }, { agora, equipeIds: eq }).motivo, 'datas-nao-confiaveis');
-  assert.equal(podeIncremental({ ...ok, datasInteira: { projetos: 10, projetosOk: 10 } }, { agora, equipeIds: eq }).motivo, 'datas-nao-confiaveis');
-  assert.equal(podeIncremental(ok, { agora, equipeIds: new Set() }).motivo, 'sem-equipe');
-  assert.equal(podeIncremental({ ...ok, parcial: true }, { agora, equipeIds: eq }).motivo, 'sem-base');
-  assert.equal(podeIncremental({ ...ok, modProj: {} }, { agora, equipeIds: eq }).motivo, 'sem-datas');
+  const ok = { fonte: 'onvio', marcas: { a: { p: marcaPasta(1e12, ['P']) } }, inteiraEm: agora - 3600e3, datasInteira: { projetos: 500, projetosOk: 499, pastas: 3000, pastasOk: 2990 }, qualidade: { autores: { metodo: 'equipe' } } };
+  assert.deepEqual(planoLeitura(ok, { agora, equipeIds: eq }), { modo: 'reusar', pastas: true });
+  assert.equal(planoLeitura({ ...ok, marcas: {} }, { agora, equipeIds: eq }).modo, 'inteira');
+  assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 25 * 3600e3 }, { agora, equipeIds: eq }).modo, 'conferir');
+  // datas provadas (200 conferidas, nenhuma diferença): a inteira passa a ser semanal
+  assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 25 * 3600e3, confere: { iguais: 300, diferentes: 0 } }, { agora, equipeIds: eq }).modo, 'reusar');
+  assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 8 * 24 * 3600e3, confere: { iguais: 300, diferentes: 0 } }, { agora, equipeIds: eq }).modo, 'conferir');
+  assert.equal(planoLeitura({ ...ok, confere: { iguais: 300, diferentes: 1 } }, { agora, equipeIds: eq }).motivo, 'diferenca');
+  assert.equal(planoLeitura({ ...ok, datasInteira: { projetos: 500, projetosOk: 480 } }, { agora, equipeIds: eq }).motivo, 'datas-nao-confiaveis');
+  assert.equal(planoLeitura({ ...ok, datasInteira: { projetos: 500, projetosOk: 500, pastas: 10, pastasOk: 10 } }, { agora, equipeIds: eq }).pastas, false);
+  assert.equal(planoLeitura(ok, { agora, equipeIds: new Set() }).motivo, 'sem-equipe');
+  assert.equal(planoLeitura({ ...ok, parcial: true }, { agora, equipeIds: eq }).modo, 'inteira');
 });
 test('andamento espaçado: um por intervalo, o último chega e parar cancela o atrasado', async () => {
   const { espacado } = await import('../src/auto-coleta.js').catch(() => ({}));
