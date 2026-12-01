@@ -62,7 +62,7 @@
     try { h.win.postMessage(Object.assign({ ctlhub: 1, de: 'ext', tipo: 'consulta', acao, id, token }, extra || {}), '*'); } catch (e) { hub = null; return { ok: false, motivo: 'sem-hub' }; }
     const r = await resposta;
     if (!r.ok && (r.motivo === 'token')) hub = null;
-    return r.ok ? { ok: true, treinados: Array.isArray(r.treinados) ? r.treinados : [], contatos: Array.isArray(r.contatos) ? r.contatos : [], demanda: Array.isArray(r.demanda) ? r.demanda : [] } : { ok: false, motivo: String(r.motivo || 'erro'), mensagem: String(r.mensagem || '') };
+    return r.ok ? { ok: true, fonte: r.fonte === 'portal' ? 'portal' : 'contatos', listaEm: String(r.listaEm || '').slice(0, 40), treinados: Array.isArray(r.treinados) ? r.treinados : [], contatos: Array.isArray(r.contatos) ? r.contatos : [], demanda: Array.isArray(r.demanda) ? r.demanda : [] } : { ok: false, motivo: String(r.motivo || 'erro'), mensagem: String(r.mensagem || '') };
   }
   try {
     chrome.runtime.onMessage.addListener((msg, sender, responder) => {

@@ -32,7 +32,7 @@ export function demandaParaMapa(lista) {
 // "e com contatos cadastrados"). O Hub (Hub 434) manda a empresa quando os contatos dos setores QUE TÊM contato estão treinados, e deixava
 // passar setor com demanda sem contato nenhum. Aqui, cada empresa do Hub só fica se CADA setor com demanda tem contato do cliente cadastrado
 // e TODOS esses contatos estão com o treinamento concluído. Sem a demanda do Hub, valem os setores que o Hub mandou.
-export const REGRA_TREINADAS = 2;
+export const REGRA_TREINADAS = 3;      // 3 = a lista "Só as 100%" do Portal (Hub 471); 2 = conferência dos contatos
 export function conferirTreinada(row, contatos, setoresDemanda) {
   const lista = Array.isArray(contatos) ? contatos : [];
   const setores = [...new Set((setoresDemanda && setoresDemanda.length ? setoresDemanda : (row && row.demanda) || []).filter(x => SETORES.includes(x)))];
@@ -66,13 +66,17 @@ export async function puxarTreinados() {
     const r = await chrome.runtime.sendMessage({ tipo: 'puxar-treinados' });
     if (!r || !r.ok) return grava({ ok: false, motivo: (r && r.motivo) || 'erro', msg: msg(r || {}) });
     const { rows: doHub, descartadas } = treinadosParaConfig(r.treinados);
+    const doPortal = r.fonte === 'portal';
     // Nunca troca uma lista que existe por uma vazia: se o Hub não devolveu nenhuma empresa (ainda carregando, sem permissão...), mantém a atual.
-    if (!doHub.length) return grava({ ok: false, motivo: 'vazia', msg: 'O Hub não devolveu nenhuma empresa 100% treinada. Mantive a lista atual; confira se o Hub terminou de carregar e tente de novo.' });
+    // A lista do Portal vazia é resposta (nenhuma empresa 100% agora): vale vazia.
+    if (!doHub.length && !doPortal) return grava({ ok: false, motivo: 'vazia', msg: 'O Hub não devolveu nenhuma empresa 100% treinada. Mantive a lista atual; confira se o Hub terminou de carregar e tente de novo.' });
     const dem = await puxarDemanda();      // a demanda por setor vem antes: ela diz quais setores precisam de contato
     const mapa = ((await st().get(CHAVE_DEMANDA))[CHAVE_DEMANDA] || {}).mapa || {};
-    // confere cada empresa: contato em todo setor com demanda e todos treinados (sem resposta dos contatos, fica como o Hub mandou)
+    // Hub 471 (Josué, 01/12/2026: "a lista está no Hub, ela vai pegar da lista do Hub as empresas e ver se elas utilizaram o portal"): com a
+    // lista "Só as 100%" do Portal (fonte 'portal'), ela vale como está. Só a lista antiga (pelos contatos, Hub sem o 471) passa pela conferência.
     const rows = [], fora = []; let semConferir = 0;
-    for (const row of doHub) {
+    if (doPortal) rows.push(...doHub);
+    else for (const row of doHub) {
       const raizes = raizesDoGrupo(normalizeCnpj(row.cnpj).slice(0, 8));
       const setoresDem = [...new Set(raizes.flatMap(x => mapa[x] || []))];
       const c = await contatosDoHub(row.cnpj);
@@ -83,7 +87,7 @@ export async function puxarTreinados() {
     const nova = { ...(await loadConfig()), trained: rows };        // a conferência pode deixar a lista vazia: aí vale vazia (o Hub respondeu)
     const s = await saveConfig(nova);
     if (!s.ok) return grava({ ok: false, motivo: 'salvar', msg: 'Não foi possível salvar a lista.' });
-    return grava({ ok: true, regra: REGRA_TREINADAS, n: rows.length, fora: fora.slice(0, 40), semConferir, descartadas: descartadas.length, demanda: dem.ok ? dem.n : 0, msg: `${rows.length} empresas 100% treinadas e com contatos${fora.length ? ` (${fora.length} do Hub ficaram de fora: setor sem contato ou contato sem treinar)` : ''}${descartadas.length ? `, ${descartadas.length} sem CNPJ válido` : ''}${dem.ok ? `; demanda de ${dem.n} empresas` : '; demanda por setor não veio (' + (dem.msg || dem.motivo) + ')'}.` });
+    return grava({ ok: true, regra: REGRA_TREINADAS, fonte: doPortal ? 'portal' : 'contatos', listaEm: doPortal ? String(r.listaEm || '') : '', n: rows.length, fora: fora.slice(0, 40), semConferir, descartadas: descartadas.length, demanda: dem.ok ? dem.n : 0, msg: `${rows.length} empresas ${doPortal ? '100% no Portal do Cliente' : '100% treinadas e com contatos'}${fora.length ? ` (${fora.length} do Hub ficaram de fora: setor sem contato ou contato sem treinar)` : ''}${descartadas.length ? `, ${descartadas.length} sem CNPJ válido` : ''}${dem.ok ? `; demanda de ${dem.n} empresas` : '; demanda por setor não veio (' + (dem.msg || dem.motivo) + ')'}.` });
   } catch (e) { return grava({ ok: false, motivo: 'erro', msg: String(e && e.message || e).slice(0, 160) }); }
 }
 

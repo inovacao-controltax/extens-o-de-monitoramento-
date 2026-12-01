@@ -46,7 +46,34 @@ test('puxar do Hub: quem não fecha a regra fica de fora (com o motivo) e a list
     storage: { local: { get: async k => { const ks = Array.isArray(k) ? k : [k]; return Object.fromEntries(ks.filter(x => x in guardado).map(x => [x, guardado[x]])); }, set: async o => Object.assign(guardado, o) } },
   };
   const r = await puxarTreinados();
-  assert.equal(r.ok, true); assert.equal(r.n, 0); assert.equal(r.regra, 2);
+  assert.equal(r.ok, true); assert.equal(r.n, 0); assert.equal(r.regra, 3); assert.equal(r.fonte, 'contatos');
   assert.deepEqual(r.fora.map(f => [f.empresa, f.motivo]), [['TECHNORT SOLUTIONS LTDA', 'sem contato do cliente em Fiscal']]);
   assert.deepEqual(guardado['monitor-config'].trained, []);                              // a Technort não fica, e a lista antiga não volta
+});
+
+// Hub 471 (Josué, 01/12/2026: "a lista está no Hub, ela vai pegar da lista do Hub as empresas e ver se elas utilizaram o portal")
+test('lista "Só as 100%" do Portal: vale como está, sem a conferência dos contatos', async () => {
+  const guardado = { 'monitor-config': { hubCodigo: 'abc', trained: [] } };
+  const respostas = {
+    'puxar-treinados': { ok: true, fonte: 'portal', listaEm: '2026-12-01T10:00:00.000Z', treinados: [{ empresa: 'EMPRESA GAMA LTDA', cnpj: '11.222.333/0001-81', treinadoEm: '2026-11-10', demanda: ['Pessoal', 'Fiscal'] }] },
+    'puxar-demanda': { ok: true, demanda: [{ raiz: '11222333', setores: ['Pessoal', 'Fiscal', 'Contábil'] }] },
+    'puxar-contatos': { ok: true, contatos: [] },                                         // nem é perguntado: a lista do Portal manda
+  };
+  let pediuContatos = 0;
+  globalThis.chrome = {
+    runtime: { sendMessage: async m => { if (m.tipo === 'puxar-contatos') pediuContatos++; return respostas[m.tipo]; } },
+    storage: { local: { get: async k => { const ks = Array.isArray(k) ? k : [k]; return Object.fromEntries(ks.filter(x => x in guardado).map(x => [x, guardado[x]])); }, set: async o => Object.assign(guardado, o) } },
+  };
+  const r = await puxarTreinados();
+  assert.equal(r.ok, true, JSON.stringify(r)); assert.equal(r.fonte, 'portal'); assert.equal(r.n, 1); assert.equal(r.regra, 3); assert.equal(pediuContatos, 0);
+  assert.deepEqual(guardado['monitor-config'].trained.map(t => [t.empresa, t.treinadoEm]), [['EMPRESA GAMA LTDA', '2026-11-10']]);
+});
+test('lista do Portal vazia: vale vazia (nenhuma empresa 100% agora), não mantém a antiga', async () => {
+  const guardado = { 'monitor-config': { hubCodigo: 'abc', trained: [{ empresa: 'Antiga', cnpj: '11222333000181' }] } };
+  globalThis.chrome = {
+    runtime: { sendMessage: async m => ({ 'puxar-treinados': { ok: true, fonte: 'portal', treinados: [] }, 'puxar-demanda': { ok: true, demanda: [] } })[m.tipo] },
+    storage: { local: { get: async k => { const ks = Array.isArray(k) ? k : [k]; return Object.fromEntries(ks.filter(x => x in guardado).map(x => [x, guardado[x]])); }, set: async o => Object.assign(guardado, o) } },
+  };
+  const r = await puxarTreinados();
+  assert.equal(r.ok, true); assert.equal(r.n, 0); assert.deepEqual(guardado['monitor-config'].trained, []);
 });
