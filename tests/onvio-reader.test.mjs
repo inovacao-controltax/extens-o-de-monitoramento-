@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { listarEquipe, caminhosBooleanos, diagnosticarNotificacoes, textoRelatorioNotificacoes, precisaRapida, mesclarEmpresas, classificarAutores, fetcherComFallback, precisaColetar, resumirChamadas, rotulo, lerResposta, API, leituraPermitida, guardar, perfilDaSessao, listarClientes, filhosDe, origemDoDocumento, lerEmpresa, coletar, diagnosticar, textoDoRelatorio, camposDe, AuthError } from '../src/onvio-reader.js';
+import { listarEquipe, caminhosBooleanos, diagnosticarNotificacoes, textoRelatorioNotificacoes, precisaRapida, mesclarEmpresas, classificarAutores, fetcherComFallback, precisaColetar, resumirChamadas, rotulo, lerResposta, API, leituraPermitida, guardar, perfilDaSessao, listarClientes, filhosDe, origemDoDocumento, lerEmpresa, coletar, podeIncremental, baseIncremental, diagnosticar, textoDoRelatorio, camposDe, AuthError } from '../src/onvio-reader.js';
 import { DEFAULT_CONFIG } from '../src/config.js';
 import { analyze } from '../src/rules.js';
 
@@ -726,4 +726,55 @@ test('"ver no portal": a leitura guarda o endereço que o Onvio dá para cada pa
   assert.equal(r.verEmpresa, '/staff/#/documents/P');
   const c = await coletar(f, [{ ids: ['c'], codigo: '1', nome: 'A', cnpj: '11222333000181', inativo: false }], { conhecidas: ['Fiscal'], descer: ['Fiscal'], rapido: true });
   assert.equal(c.ver.F, '/staff/#/documents/F'); assert.equal(c.verEmpresa['11222333000181'], '/staff/#/documents/P');
+});
+
+// ---- leitura incremental (0.43.7) ----
+const comDatas = () => { const c = cenario(); c.projetos.f1 = [{ id: 'pP', name: 'Pessoal', modifiedDate: '2026-11-21T10:00:00Z' }, { id: 'pF', name: 'Fiscal', modifiedDate: '2026-11-21T10:00:00Z' }]; return c; };
+test('incremental: departamento com a mesma data não é aberto de novo e os arquivos vêm da leitura anterior', async () => {
+  const c = comDatas(), f = fakeApi(c);
+  const cli = { nome: 'Alfa', cnpj: '11222333000181', ids: ['f1'] };
+  const r1 = await lerEmpresa(f, cli, { conhecidas: ['Pessoal', 'Fiscal'] });
+  assert.deepEqual(Object.keys(r1.mods).sort(), ['pF', 'pP']);
+  c.projetos.f1[1].modifiedDate = '2026-11-22T09:00:00Z';           // só o Fiscal mudou
+  c.filhos.pF = [arq('a4', 'novo.pdf')];
+  const g = fakeApi(c);
+  const r2 = await lerEmpresa(g, cli, { conhecidas: ['Pessoal', 'Fiscal'], antes: { raiz: false, mods: r1.mods, docs: r1.docs } });
+  assert.equal(r2.reaproveitados, 1);
+  assert.equal(g.pedidos.some(u => u.includes('Projects/pP') || u.includes('Folders/d1')), false);
+  assert.deepEqual(r2.docs.map(d => [d.pasta, d.arquivo]).sort(), [['Fiscal', 'novo.pdf'], ['Pessoal', 'folha.pdf'], ['Pessoal/2026', '2026-11 - FOLHA - x.pdf']]);
+});
+test('incremental: coletar usa a base por empresa e devolve as datas para a próxima', async () => {
+  const c = comDatas(), clientes = (await listarClientes(fakeApi(c))).clientes;
+  const r1 = await coletar(fakeApi(c), clientes, { conhecidas: ['Pessoal', 'Fiscal'] });
+  assert.ok(r1.modProj['11222333000181']);
+  const base = baseIncremental({ docs: r1.docs, modProj: r1.modProj, ver: r1.ver });
+  const g = fakeApi(c);
+  const r2 = await coletar(g, clientes, { conhecidas: ['Pessoal', 'Fiscal'], base });
+  assert.equal(r2.qualidade.incremental, true);
+  assert.ok(r2.qualidade.reaproveitados >= 2);
+  assert.deepEqual(r2.docs.map(d => d.arquivo).sort(), r1.docs.map(d => d.arquivo).sort());
+  assert.equal(g.pedidos.some(u => u.includes('Projects/pP')), false);
+});
+test('incremental: só com leitura inteira recente, datas confiáveis e equipe', () => {
+  const agora = Date.parse('2026-12-01T12:00:00Z'), eq = new Set(['x']);
+  const ok = { fonte: 'onvio', modProj: { a: { r: 0, m: { p: 1 } } }, inteiraEm: agora - 3600e3, datasInteira: { projetos: 500, projetosOk: 499 }, qualidade: { autores: { metodo: 'equipe' } } };
+  assert.equal(podeIncremental(ok, { agora, equipeIds: eq }).ok, true);
+  assert.equal(podeIncremental({ ...ok, inteiraEm: agora - 25 * 3600e3 }, { agora, equipeIds: eq }).motivo, 'inteira-velha');
+  assert.equal(podeIncremental({ ...ok, datasInteira: { projetos: 500, projetosOk: 480 } }, { agora, equipeIds: eq }).motivo, 'datas-nao-confiaveis');
+  assert.equal(podeIncremental({ ...ok, datasInteira: { projetos: 10, projetosOk: 10 } }, { agora, equipeIds: eq }).motivo, 'datas-nao-confiaveis');
+  assert.equal(podeIncremental(ok, { agora, equipeIds: new Set() }).motivo, 'sem-equipe');
+  assert.equal(podeIncremental({ ...ok, parcial: true }, { agora, equipeIds: eq }).motivo, 'sem-base');
+  assert.equal(podeIncremental({ ...ok, modProj: {} }, { agora, equipeIds: eq }).motivo, 'sem-datas');
+});
+test('andamento espaçado: um por intervalo, o último chega e parar cancela o atrasado', async () => {
+  const { espacado } = await import('../src/auto-coleta.js').catch(() => ({}));
+  if (!espacado) return;     // o módulo usa chrome.* ao carregar fora da extensão
+  let t = 0; const vistos = []; const f = espacado(x => vistos.push(x), 700, () => t);
+  f(1); t = 100; f(2); t = 200; f(3);
+  assert.deepEqual(vistos, [1]);
+  await new Promise(r => setTimeout(r, 800));
+  assert.deepEqual(vistos, [1, 3]);
+  t = 2000; f(4); t = 2100; f(5); f.parar();
+  await new Promise(r => setTimeout(r, 800));
+  assert.deepEqual(vistos, [1, 3, 4]);
 });

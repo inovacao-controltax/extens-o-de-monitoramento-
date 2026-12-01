@@ -392,9 +392,43 @@ function faltaPermissoes() {
 const contaveis = () => KEYS.filter(k => !falta(k));
 const total = () => contaveis().reduce((n, k) => n + data(k).length, 0);
 
-function toast(m, kind = 'ok') { const t = $('toast'); t.textContent = m; t.dataset.kind = kind; t.classList.add('show'); clearTimeout(toast.id); toast.id = setTimeout(() => t.classList.remove('show'), Math.min(25000, Math.max(4000, String(m).length * 80))); }   // mensagem longa (onde achar o arquivo corrigido) fica mais tempo na tela
+// Andamento das correções num cartão fixo no canto (0.43.7, no jeito do Control Onvio): quem está sendo feito, a barra, Parar e o resultado,
+// que fica até a pessoa fechar. A tela continua livre para usar enquanto a rodada anda.
+let andamAtual = null;
+function cartaoAndamento(titulo, itens = [], nomeDe = () => '') {
+  document.querySelectorAll('.andam').forEach(e => e.remove());
+  const el = document.createElement('div'); el.className = 'andam'; el.setAttribute('role', 'status'); el.setAttribute('aria-live', 'polite');
+  el.innerHTML = `<div class="andam-cab"><b class="andam-tit"></b><span class="andam-n num"></span></div><div class="andam-barra"><i></i></div><p class="andam-agora"></p><div class="andam-acoes"><button type="button" class="btn btn-sm" data-andam-parar>Parar</button></div>`;
+  el.querySelector('.andam-tit').textContent = titulo;
+  document.body.appendChild(el); document.body.classList.add('com-andam');
+  const total = itens.length, altura = () => document.body.style.setProperty('--andam-h', el.offsetHeight + 'px');
+  const c = {
+    esperandoFim: false,
+    passo(p) {
+      const f = Math.min(p.feito || 0, p.total || total), t = p.total || total;
+      el.querySelector('.andam-n').textContent = t ? `${f} de ${t}` : '';
+      el.querySelector('.andam-barra i').style.width = t ? `${Math.round((f / t) * 100)}%` : '0%';
+      const x = itens[f]; el.querySelector('.andam-agora').textContent = x ? `Agora: ${nomeDe(x)}` : 'Conferindo o resultado…';
+      altura();
+    },
+    terminou() { c.esperandoFim = true; setTimeout(() => { if (c.esperandoFim) c.fim('Rodada encerrada.'); }, 15000); el.querySelector('.andam-barra i').style.width = '100%'; el.querySelector('.andam-agora').textContent = 'Conferindo o resultado…'; },
+    fim(msg, kind = 'ok') {
+      c.esperandoFim = false; if (andamAtual === c) andamAtual = null;
+      el.dataset.kind = kind; el.querySelector('.andam-tit').textContent = kind === 'ok' ? 'Pronto' : 'Terminou com aviso';
+      el.querySelector('.andam-n').textContent = ''; el.querySelector('.andam-agora').textContent = msg;
+      el.querySelector('.andam-acoes').innerHTML = '<button type="button" class="btn btn-sm" data-andam-fechar>Fechar</button>';
+      el.querySelector('[data-andam-fechar]').addEventListener('click', () => { el.remove(); document.body.classList.remove('com-andam'); });
+      altura();
+    },
+  };
+  el.querySelector('[data-andam-parar]').addEventListener('click', e => { if (corrigindo) corrigindo.parar = true; e.currentTarget.textContent = 'Parando…'; e.currentTarget.disabled = true; });
+  c.passo({ feito: 0, total });
+  andamAtual = c;
+  return c;
+}
+function toast(m, kind = 'ok') { if (andamAtual && andamAtual.esperandoFim) return andamAtual.fim(m, kind); const t = $('toast'); t.textContent = m; t.dataset.kind = kind; t.classList.add('show'); clearTimeout(toast.id); toast.id = setTimeout(() => t.classList.remove('show'), Math.min(25000, Math.max(4000, String(m).length * 80))); }   // mensagem longa (onde achar o arquivo corrigido) fica mais tempo na tela
 
-let navAnt = '', segAnt = '', htmlAnt = '', vistaAnt = '';
+let navAnt = '', segAnt = '', htmlAnt = '', vistaAnt = '', sujo = false;
 function atualizarPill() {
   const pill = document.querySelector('.pill-status'), fill = $('ringFill');
   const rod = !!andamento && andamento.estado === 'rodando';
@@ -568,8 +602,9 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await corrigirNomes(itens, { ler, escrever, padrao: re, parar: () => corrigindo && corrigindo.parar, onProgresso: p => toast(`Renomeando… ${p.ok} de ${p.total}`) });
-  corrigindo = null;
+  const cart = cartaoAndamento('Renomeando no Onvio', itens, i => `${i.empresa} · ${i.arquivo}`);
+  const r = await corrigirNomes(itens, { ler, escrever, padrao: re, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou();
   if (r.feitos.length) { correcoes.rodadas.push({ em: new Date().toISOString(), feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }); await guardarCorrecoes(); await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para }))); }
   const motivo = r.falhas.length ? ` ${r.falhas.length} não alterado${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_FALHA[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
   toast(`${r.feitos.length} arquivo${r.feitos.length === 1 ? '' : 's'} renomeado${r.feitos.length === 1 ? '' : 's'}.${r.parou === 'sem-permissao' ? ' O Onvio recusou por falta de permissão: parei.' : r.parou === 'erros' ? ' Parei depois de 3 erros seguidos.' : ''}${motivo}${primeira && r.feitos.length ? ` Confira no Onvio: ${itens[0].empresa}, pasta ${itens[0].pasta}, arquivo "${r.feitos[0].para}". Se estiver certo, clique de novo para corrigir os demais.` : ''}`, r.feitos.length ? 'ok' : 'warn');
@@ -582,8 +617,9 @@ async function desfazerNomesAgora() {
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await desfazerNomes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar });
-  corrigindo = null; rod.desfeita = true; await guardarCorrecoes();
+  const cart = cartaoAndamento('Voltando os nomes antigos', rod.feitos.slice().reverse(), f => `${f.empresa} · ${f.para}`);
+  const r = await desfazerNomes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou(); rod.desfeita = true; await guardarCorrecoes();
   if (r.feitos.length) await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para })));
   toast(`${r.feitos.length} arquivo${r.feitos.length === 1 ? '' : 's'} de volta ao nome antigo.${r.falhas.length ? ` ${r.falhas.length} já não tinham o nome novo.` : ''}`, r.feitos.length ? 'ok' : 'warn');
   recompute(); render(false);
@@ -628,8 +664,9 @@ async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = n
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await enviarPastasParaLixeira(itens, { incluirConteudo: conteudo, ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: p => toast(`Enviando para a lixeira… ${p.ok} de ${p.total}`) });
-  corrigindo = null;
+  const cart = cartaoAndamento('Enviando para a lixeira do Onvio', itens, i => `${i.empresa} · ${i.pasta}`);
+  const r = await enviarPastasParaLixeira(itens, { incluirConteudo: conteudo, ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou();
   if (r.feitos.length) { correcoesPastas.rodadas = [...correcoesPastas.rodadas, { em: new Date().toISOString(), nome: nome === null ? '(todas as vazias)' : nome, comConteudo: !!conteudo, feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }].slice(-20); try { await chrome.storage.local.set({ 'monitor-correcoes-pastas': correcoesPastas }); } catch (e) { /* o registro é só para consulta */ } await aplicarPastasNaLeitura(r.feitos.map(f => f.pastaId)); }
   const motivo = r.falhas.length ? ` ${r.falhas.length} não enviada${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_PASTA[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
   toast(`${r.feitos.length} pasta${r.feitos.length === 1 ? '' : 's'} enviada${r.feitos.length === 1 ? '' : 's'} para a lixeira.${r.parou === 'sem-permissao' ? ' O Onvio recusou por falta de permissão: parei.' : r.parou === 'erros' ? ' Parei depois de 3 erros seguidos.' : ''}${motivo}${primeira && r.feitos.length ? ` Confira no Onvio: ${itens[0].empresa}, a pasta "${itens[0].pasta}" deve estar na lixeira. Se estiver certo, clique de novo para as demais.` : ''}`, r.feitos.length ? 'ok' : 'warn');
@@ -707,8 +744,9 @@ async function tirarPermAgora(botao, soId = null) {
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: p => toast(`Tirando a permissão… ${p.ok} de ${p.total}`) });
-  corrigindo = null;
+  const cart = cartaoAndamento('Tirando a permissão no Gestta', itens, i => i.nome);
+  const r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou();
   if (r.feitos.length) {
     correcoesPerm.rodadas = [...correcoesPerm.rodadas, { em: new Date().toISOString(), permissao: codigo, feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }];
     await guardarPerm(); await aplicarPermNaLeitura(r.feitos.map(f => f.id), false);
@@ -724,8 +762,9 @@ async function devolverPermAgora() {
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar });
-  corrigindo = null; rod.desfeita = true; await guardarPerm();
+  const cart = cartaoAndamento('Devolvendo a permissão no Gestta', rod.feitos.slice().reverse(), f => f.nome);
+  const r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou(); rod.desfeita = true; await guardarPerm();
   if (r.feitos.length) await aplicarPermNaLeitura(r.feitos.map(f => f.id), true);
   toast(`Permissão devolvida a ${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'}.${r.falhas.length ? ` ${r.falhas.length} não foram mexidos: ${MOTIVOS_PERM[r.falhas[0].motivo] || r.falhas[0].motivo}.` : ''}`, r.feitos.length ? 'ok' : 'warn');
   recompute(); renderNav(); render(false);
@@ -762,8 +801,9 @@ async function corrigirNotifAgora(botao, soContato = null) {
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await corrigirNotificacoes(itens.map(i => ({ nome: i.nome, contato: i.contato, diferencas: i.motivo })), alvo, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: p => toast(`Colocando no padrão… ${p.ok} de ${p.total}`) });
-  corrigindo = null;
+  const cart = cartaoAndamento('Colocando no padrão de notificações', itens, i => i.nome);
+  const r = await corrigirNotificacoes(itens.map(i => ({ nome: i.nome, contato: i.contato, diferencas: i.motivo })), alvo, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou();
   if (r.feitos.length) {
     const dif = new Map(itens.map(i => [i.contato, i.motivo]));
     correcoesNotif.rodadas = [...correcoesNotif.rodadas, { em: new Date().toISOString(), feitos: r.feitos.map(f => ({ ...f, diferencas: dif.get(f.contato) || '' })), falhas: r.falhas.length, parou: r.parou }].slice(-20);
@@ -787,8 +827,9 @@ async function desfazerNotifAgora() {
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
-  const r = await desfazerNotificacoes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar });
-  corrigindo = null; rod.desfeita = true;
+  const cart = cartaoAndamento('Voltando as notificações', rod.feitos.slice().reverse(), f => f.nome);
+  const r = await desfazerNotificacoes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  corrigindo = null; cart.terminou(); rod.desfeita = true;
   try { await chrome.storage.local.set({ 'monitor-correcoes-notif': correcoesNotif }); } catch (e) { /* só o registro */ }
   if (r.feitos.length) { const antes = new Map(rod.feitos.map(f => [f.contato, f.antes])); await aplicarNotifNaLeitura(r.feitos.map(f => ({ contato: f.contato, cfg: antes.get(f.contato) })), null, true); }
   toast(`${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'} de volta à configuração de antes.${r.falhas.length ? ` ${r.falhas.length} já tinham mudado e não foram mexidos.` : ''}`, r.feitos.length ? 'ok' : 'warn');
@@ -868,6 +909,7 @@ function hojeHtml() {
 }
 
 function render(animar = false) {
+  if (sujo) { sujo = false; recompute(); }      // dados chegaram enquanto a tela esperava: as contas são refeitas só agora
   if (state.view === 'config') {
     $('title').textContent = 'Configurações';
     $('sub').textContent = 'Padrões e listas usados nas verificações';
@@ -892,10 +934,10 @@ function render(animar = false) {
   const html = hoje ? hojeHtml() : envios ? enviosHtml() : `<div class="toolbar"><span class="grow">${data(state.view).length} itens</span></div>${blockHtml(state.view)}`;
   // Atualização automática (leitura ao vivo): sem animação, sem perder a rolagem e sem refazer o que não mudou.
   if (!animar && html === htmlAnt && vistaAnt === state.view) return renderNav();
-  const y = window.scrollY;
+  const y = window.scrollY, guardado = animar ? null : guardarTela();
   htmlAnt = html; vistaAnt = state.view;
   $('view').innerHTML = `<div class="${animar ? 'reveal' : ''}">${html}</div>`;
-  if (!animar) window.scrollTo(0, y);
+  if (!animar) { window.scrollTo(0, y); voltarTela(guardado); }
   const v = $('view');
   v.querySelectorAll('[data-mais]').forEach(e => e.addEventListener('click', () => { state.lim[e.dataset.mais] = (state.lim[e.dataset.mais] || LIM) + LIM; render(false); }));
   v.querySelectorAll('[data-go]').forEach(e => e.addEventListener('click', () => go(e.dataset.go)));
@@ -1084,32 +1126,73 @@ Promise.all([loadConfig(), loadSnapshot(), loadSnapshotCompleto()]).then(([c, sn
 });
 
 // A leitura automática grava a coleta e o andamento no armazenamento: o painel acompanha sozinho, sem clique.
-let aguardandoRender = false, ultimoRender = 0;
+// Fluidez (0.43.7, no jeito do Control Onvio): as contas são refeitas uma vez por redesenho (nunca a cada aviso), o redesenho espera quem
+// está mexendo na tela (clicando, rolando, digitando, com uma janela aberta) e guarda o que estava aberto e a rolagem de cada lista.
+let aguardandoRender = false, ultimoRender = 0, mexeuEm = 0, ultimoDesenhoMs = 0;
+const marcarSujo = () => { sujo = true; };
+['pointerdown', 'wheel', 'keydown', 'touchstart'].forEach(t => window.addEventListener(t, () => { mexeuEm = Date.now(); }, { passive: true, capture: true }));
+function ocupada() {
+  if (Date.now() - mexeuEm < 1200) return true;                                          // acabou de clicar, rolar ou digitar
+  if (document.querySelector('.modal-ov, .modal, dialog[open]')) return true;                         // janela de confirmação aberta
+  const a = document.activeElement;
+  if (a && a !== $('search') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('view').contains(a)) return true;
+  const sel = window.getSelection && window.getSelection();
+  return !!(sel && !sel.isCollapsed && String(sel).trim());                              // texto selecionado para copiar
+}
 function renderSuave() {
-  if (state.view === 'coleta' || state.view === 'config') return renderNav();
-  const falta = 1500 - (Date.now() - ultimoRender);
-  if (falta > 0) { if (!aguardandoRender) { aguardandoRender = true; setTimeout(() => { aguardandoRender = false; renderSuave(); }, falta); } return; }
-  ultimoRender = Date.now(); render(false);
+  if (state.view === 'coleta' || state.view === 'config') { if (sujo) { sujo = false; recompute(); } return renderNav(); }
+  const espera = Math.max(1500, ultimoDesenhoMs * 4);                                     // tela pesada redesenha menos vezes
+  const falta = espera - (Date.now() - ultimoRender);
+  const adiar = ms => { if (!aguardandoRender) { aguardandoRender = true; setTimeout(() => { aguardandoRender = false; renderSuave(); }, ms); } };
+  if (falta > 0) return adiar(falta);
+  if (ocupada()) return adiar(700);
+  ultimoRender = Date.now();
+  const t0 = performance.now();
+  if (sujo) { sujo = false; recompute(); }
+  render(false);
+  ultimoDesenhoMs = performance.now() - t0;
+}
+/** O que a pessoa deixou aberto e onde estava cada lista que rola: volta igual depois do redesenho. */
+function guardarTela() {
+  const v = $('view'); if (!v) return null;
+  const chave = d => { const sm = d.querySelector('summary'); return (sm ? sm.textContent : '').replace(/\d+/g, '#').trim(); };
+  const abertos = new Set([...v.querySelectorAll('details[open]')].map(chave));
+  const rolagens = [...v.querySelectorAll('.tbl-wrap, .modal-corpo, [style*="overflow:auto"]')].map(e => [e.scrollTop, e.scrollLeft]);
+  return { abertos, rolagens, chave };
+}
+function voltarTela(g) {
+  if (!g) return;
+  const v = $('view');
+  v.querySelectorAll('details').forEach(d => { if (g.abertos.has(g.chave(d))) d.open = true; });
+  [...v.querySelectorAll('.tbl-wrap, .modal-corpo, [style*="overflow:auto"]')].forEach((e, i) => { const r = g.rolagens[i]; if (r && (r[0] || r[1])) { e.scrollTop = r[0]; e.scrollLeft = r[1]; } });
 }
 try {
   chrome.storage.onChanged.addListener(async (ch, area) => {
     if (area !== 'local') return;
     if (ch['monitor-coleta-estado']) andamento = ch['monitor-coleta-estado'].newValue || null;
-    if (ch['monitor-notificacoes-estado']) { nestado = ch['monitor-notificacoes-estado'].newValue || null; recompute(); renderSuave(); }
+    if (ch['monitor-notificacoes-estado']) { nestado = ch['monitor-notificacoes-estado'].newValue || null; marcarSujo(); renderSuave(); }
     if (ch[CHAVE_HIST]) { hist = ch[CHAVE_HIST].newValue || null; sino(); }
-    if (ch['monitor-config']) loadConfig().then(c => { cfg = c; recompute(); renderNav(); renderSuave(); });      // a lista de treinados puxada sozinha em segundo plano aparece sem recarregar
-    if (ch['monitor-pastas-modelo']) { pastasModelo = ch['monitor-pastas-modelo'].newValue || null; recompute(); renderSuave(); }
+    if (ch['monitor-config']) loadConfig().then(c => { cfg = c; recompute(); renderNav(); renderSuave(); });   // muda pouco e o resto da tela depende dela: na hora      // a lista de treinados puxada sozinha em segundo plano aparece sem recarregar
+    if (ch['monitor-pastas-modelo']) { pastasModelo = ch['monitor-pastas-modelo'].newValue || null; marcarSujo(); renderSuave(); }
     if (ch['monitor-url-notif2']) { lerUrlNotif(ch['monitor-url-notif2'].newValue); renderSuave(); }
-    if (ch[CHAVE_DEMANDA]) { demandaHub = ch[CHAVE_DEMANDA].newValue || null; recompute(); renderSuave(); }
+    if (ch[CHAVE_DEMANDA]) { demandaHub = ch[CHAVE_DEMANDA].newValue || null; marcarSujo(); renderSuave(); }
     if (ch['monitor-hub-estado']) { hubEst = ch['monitor-hub-estado'].newValue || null; renderNav(); renderSuave(); }
     if (ch['monitor-solicitacoes-estado']) { solicEst = ch['monitor-solicitacoes-estado'].newValue || null; renderNav(); renderSuave(); }
-    if (ch['monitor-solicitacoes']) { ssnap = ch['monitor-solicitacoes'].newValue || null; recompute(); renderNav(); renderSuave(); }
+    if (ch['monitor-solicitacoes']) { ssnap = ch['monitor-solicitacoes'].newValue || null; marcarSujo(); renderSuave(); }
     if (ch['monitor-notificacoes']) { nsnap = ch['monitor-notificacoes'].newValue || null; renderNav(); }
     if (ch['monitor-gestta']) gsnap = ch['monitor-gestta'].newValue || null;
     if (ch['monitor-gestta-estado']) gestado = ch['monitor-gestta-estado'].newValue || null;
-    if (ch['monitor-snapshot']) { snap = await loadSnapshot(); if (snap && snap.fonte === 'onvio' && !snap.lendo && !snap.parcial) snapCompleto = snap; }
-    if (ch['monitor-snapshot-completo']) snapCompleto = ch['monitor-snapshot-completo'].newValue || snapCompleto;
-    if (ch['monitor-snapshot'] || ch['monitor-snapshot-completo'] || ch['monitor-notificacoes'] || ch['monitor-coleta-estado'] || ch['monitor-gestta'] || ch['monitor-gestta-estado']) { recompute(); atualizarPill(); renderSuave(); }
+    // a coleta vem no próprio aviso (sem ler o armazenamento de novo); a parcial de uma leitura em andamento não muda nada na tela quando já há
+    // uma completa (a tela mostra a completa até a nova terminar): só o andamento anda
+    let mudou = false;
+    if (ch['monitor-snapshot']) { snap = ch['monitor-snapshot'].newValue || null; if (snap && snap.fonte === 'onvio' && !snap.lendo && !snap.parcial) snapCompleto = snap;
+      const parcialSobreCompleta = snap && snap.fonte === 'onvio' && (snap.lendo || snap.parcial) && snapCompleto && snapEst && snapEst._atualizando === !!snap.lendo; if (!parcialSobreCompleta) mudou = true; }
+    if (ch['monitor-snapshot-completo']) { snapCompleto = ch['monitor-snapshot-completo'].newValue || snapCompleto; mudou = true; }
+    if (ch['monitor-notificacoes'] || ch['monitor-gestta'] || ch['monitor-gestta-estado']) mudou = true;
+    if (ch['monitor-coleta-estado'] && (!real() || !andamento || andamento.estado !== 'rodando')) mudou = true;   // o andamento só mexe nas contas antes da 1ª coleta e ao terminar
+    if (mudou) marcarSujo();
+    if (ch['monitor-coleta-estado']) atualizarPill();
+    if (mudou) renderSuave();
   });
   chrome.storage.local.get(['monitor-gestta', 'monitor-gestta-estado']).then(r => { gsnap = r['monitor-gestta'] || null; gestado = r['monitor-gestta-estado'] || null; recompute(); renderSuave(); });
   chrome.storage.local.get(['monitor-notificacoes', 'monitor-notificacoes-estado', 'monitor-solicitacoes', CHAVE_DEMANDA, 'monitor-pastas-modelo', 'monitor-correcoes', 'monitor-correcoes-pastas', 'monitor-correcoes-notif', 'monitor-correcoes-perm', 'monitor-url-notif2', 'monitor-hub-estado', 'monitor-solicitacoes-estado', CHAVE_HIST]).then(r => { lerUrlNotif(r['monitor-url-notif2']); hubEst = r['monitor-hub-estado'] || null; solicEst = r['monitor-solicitacoes-estado'] || null; extrasProntos = true; correcoesNotif = r['monitor-correcoes-notif'] || { rodadas: [] }; correcoesPerm = r['monitor-correcoes-perm'] || { rodadas: [] }; correcoesPastas = r['monitor-correcoes-pastas'] || { rodadas: [] }; correcoes = r['monitor-correcoes'] || { rodadas: [] }; demandaHub = r[CHAVE_DEMANDA] || null; pastasModelo = r['monitor-pastas-modelo'] || null; hist = r[CHAVE_HIST] || null; sino(); ssnap = r['monitor-solicitacoes'] || null; nsnap = r['monitor-notificacoes'] || null; nestado = r['monitor-notificacoes-estado'] || null; recompute(); renderNav(); render(false); });

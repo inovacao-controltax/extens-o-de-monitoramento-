@@ -182,7 +182,7 @@ export const tamanhoDaPagina = () => TAM_PAGINA;
 const URL_FILHOS = (tipo, id, de, n = TAM_PAGINA) => `${API}storage/v2/${tipo}/${encodeURIComponent(id)}/children?from=${de}&pageSize=${n}&sort=name:asc&containersOnly=false&trashed=false&countDocuments=false&calculateLocks=true`;
 
 /** O que a leitura deixou de pedir ao Onvio sem perder nada (para o Desempenho): zerado a cada coleta. */
-export const ESTAT = { pastasVazias: 0, paginasPoupadas: 0, datas: { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 } };
+export const ESTAT = { pastasVazias: 0, paginasPoupadas: 0, reaproveitados: 0, datas: { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 } };
 // Medição (só contagem, nada muda na leitura): a data de alteração que o Onvio dá a uma pasta acompanha o que entra lá dentro, até nas subpastas?
 // Se sempre acompanhar, a leitura pode pular as pastas que não mudaram desde a última leitura. "ok" = nada dentro é mais novo que a data da pasta.
 const quando = v => { const t = Date.parse(v || ''); return isNaN(t) ? 0 : t; };
@@ -302,7 +302,9 @@ export async function pastasDoModelo(fetcher, clientes, codigo = '9999') {
  */
 /** O Onvio diz, na própria listagem, que a pasta não tem nada (nem arquivo nem subpasta): não precisa abrir. Só vale com a informação explícita. */
 export const pastaSemNada = x => !!x && (x.hasChildren === false || (x.hasFiles === false && x.hasFolders === false));
-export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMax = 3000, conhecidas = [], soConhecidas = false, descer, rapido = false } = {}) {
+/** Arquivos de um projeto (departamento) na lista que já foi lida: os da pasta com o nome dele e das subpastas (ou todos, na raiz única). */
+const docsDoProjeto = (docs, nome, raiz) => (docs || []).filter(d => d.arquivo && (raiz || d.pasta === nome || String(d.pasta || '').startsWith(nome + '/'))).map(d => ({ ...d }));
+export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMax = 3000, conhecidas = [], soConhecidas = false, descer, rapido = false, antes = null } = {}) {
   if (rapido) pausa = null;                                     // modo rápido: sem pausas; o limite geral de chamadas (limitado) protege o Onvio
   let projetos = [];
   for (const id of cliente.ids) {
@@ -319,7 +321,18 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
   const ver = {}, caminhoDe = x => { const v = x && (x.staffCenterViewPath || x.viewPath); return typeof v === 'string' && v.length <= 400 ? v : ''; };
   for (const p of projetos) { const v = caminhoDe(p); if (v) ver[String(p.id)] = v; }
   const desce = p => !soConhecidas || raizUnica || lerSo.has(semAcento(nomeDe(p)));
-  const fila = projetos.filter(desce).filter(p => { if (pastaSemNada(p)) { ESTAT.pastasVazias++; return false; } return true; }).map(p => { const g = { mod: quando(p.modifiedDate), max: 0, projeto: true }; regs.push(g); return { tipo: 'Projects', id: p.id, caminho: raizUnica ? [] : [nomeDe(p)], prof: 0, regs: [g] }; });
+  // Leitura incremental (0.43.7): o projeto cuja data de alteração é a mesma da última leitura não é aberto de novo; os arquivos dele vêm
+  // da leitura anterior. Só com `antes` (quem chama decide se a medição das datas permite) e com a mesma forma (raiz única ou não).
+  const mods = {}, reaproveitados = [];
+  const docsAntes = [];
+  const fila = projetos.filter(desce).filter(p => {
+    const m = quando(p.modifiedDate);
+    if (m) mods[String(p.id)] = m;
+    if (pastaSemNada(p)) { ESTAT.pastasVazias++; return false; }
+    if (antes && m && antes.raiz === raizUnica && antes.mods && antes.mods[String(p.id)] === m) {
+      docsAntes.push(...docsDoProjeto(antes.docs, nomeDe(p), raizUnica)); reaproveitados.push(String(p.id)); ESTAT.reaproveitados++; return false;
+    }
+    return true; }).map(p => { const g = { mod: quando(p.modifiedDate), max: 0, projeto: true }; regs.push(g); return { tipo: 'Projects', id: p.id, caminho: raizUnica ? [] : [nomeDe(p)], prof: 0, regs: [g] }; });
   const docs = projetos.filter(p => !desce(p)).map(p => ({ empresa: cliente.nome, cnpj: cliente.cnpj, pasta: nomeDe(p), arquivo: '', data: '', origem: 'sistema',
     // o que o Onvio informa da pasta (sem abrir): vazia? (hasChildren) e se o usuário pode excluir. null = o Onvio não disse.
     pastaId: p.id != null ? String(p.id) : '', pastaTipo: 'Projects', vazia: p.hasChildren === false ? true : p.hasChildren === true ? false : null, podeExcluir: p.permissions && typeof p.permissions.delete === 'boolean' ? p.permissions.delete : null }));
@@ -342,8 +355,10 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
     if (itens > itensMax) break;
   }
   if (!truncado) contarDatas(regs);      // leitura cortada não serve para medir
+  docs.push(...docsAntes);
   const verEmpresa = projetos.map(caminhoDe).find(Boolean) || '';
-  return { docs, projetos: projetos.length, raizUnica, truncado, _amostra, ver, verEmpresa };
+  // as datas só valem para a próxima leitura se esta leu tudo (cortada = a próxima abre de novo)
+  return { docs, projetos: projetos.length, raizUnica, truncado, _amostra, ver, verEmpresa, mods: truncado ? null : mods, reaproveitados: reaproveitados.length };
 }
 
 /**
@@ -351,15 +366,17 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
  * onProgresso({feito,total}); onParcial({docs, qualidade}) a cada `cadaParcialMs` com o que já foi lido (docs já classificados, cópia);
  * parar() => true interrompe. Erro de sessão (AuthError) interrompe tudo; falha numa empresa não derruba as outras.
  */
-export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgresso, parar, conhecidas, descer, paralelo = 1, prioridade, onParcial, cadaParcialMs = 2500, rapido = false, equipeIds } = {}) {
+export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgresso, parar, conhecidas, descer, paralelo = 1, prioridade, onParcial, cadaParcialMs = 2500, rapido = false, equipeIds, base = null } = {}) {
   let alvo = clientes.filter(c => !c.inativo && c.ids.length);
   const ehPrior = c => !!prioridade && (prioridade.has(c.cnpj) || prioridade.has(String(c.cnpj || '').slice(0, 8)));   // pelo CNPJ ou pela raiz (matriz e filiais)
   if (prioridade && prioridade.size) alvo = [...alvo.filter(ehPrior), ...alvo.filter(c => !ehPrior(c))];
   alvo = alvo.slice(0, limite > 0 ? limite : undefined);
   const docs = [], q = { empresas: alvo.length, lidas: 0, falhas: 0, semProjeto: 0, truncadas: 0, semCnpj: 0, docs: 0, origemIndefinida: 0 };
-  ESTAT.pastasVazias = 0; ESTAT.paginasPoupadas = 0; ESTAT.datas = { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 };
+  ESTAT.pastasVazias = 0; ESTAT.paginasPoupadas = 0; ESTAT.reaproveitados = 0; ESTAT.datas = { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 };
   let i = 0, fatal = null, ultimo = 0, gravando = null, recusasSessao = 0;
-  const ver = {}, verEmpresa = {}, guardarVer = (c, r) => { Object.assign(ver, r.ver || {}); if (r.verEmpresa && c.cnpj) verEmpresa[c.cnpj] = r.verEmpresa; };
+  const ver = base && base.ver ? { ...base.ver } : {}, verEmpresa = {}, modProj = {}, chaveDe = c => c.cnpj || c.nome || '';
+  const guardarVer = (c, r) => { Object.assign(ver, r.ver || {}); if (r.verEmpresa && c.cnpj) verEmpresa[c.cnpj] = r.verEmpresa; if (r.mods && chaveDe(c)) modProj[chaveDe(c)] = { r: r.raizUnica ? 1 : 0, m: r.mods }; };
+  const antesDe = c => { if (!base || !base.porEmpresa) return null; const a = base.porEmpresa.get(chaveDe(c)); return a || null; };
   // Uma recusa numa empresa não prova que a sessão caiu (o Onvio recusa pastas soltas): confere a sessão antes de parar tudo.
   // Mais de 30 recusas com a sessão viva também param (algo está errado e não adianta insistir).
   const sessaoViva = async () => { if (++recusasSessao > 30) return false; try { await fetcher(API + 'security/v1/session-and-bindings'); return true; } catch (e) { return false; } }; const falhadas = [], empresas = [];   // empresas = as que foram lidas (mesmo sem nenhum arquivo): para listar quem nunca enviou                       // o 1º parcial sai logo depois da 1ª empresa
@@ -369,7 +386,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
       if (parar && parar()) { q.interrompida = true; return; }
       const c = alvo[i++]; if (!c) return;
       try {
-        const r = await lerEmpresa(fetcher, c, { pausa, conhecidas, soConhecidas: true, descer, rapido });
+        const r = await lerEmpresa(fetcher, c, { pausa, conhecidas, soConhecidas: true, descer, rapido, antes: antesDe(c) });
         docs.push(...r.docs); q.lidas++; empresas.push({ empresa: c.nome, cnpj: c.cnpj }); guardarVer(c, r);
         if (!r.projetos) q.semProjeto++;
         if (r.truncado) q.truncadas++;
@@ -399,7 +416,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
     await Promise.all(Array.from({ length: Math.min(3, restantes.length) }, async () => {
       for (let c; (c = restantes.shift()) && !fatal;) {
         try {
-          const r = await lerEmpresa(fetcher, c, { pausa, conhecidas, soConhecidas: true, descer, rapido });
+          const r = await lerEmpresa(fetcher, c, { pausa, conhecidas, soConhecidas: true, descer, rapido, antes: antesDe(c) });
           docs.push(...r.docs); q.lidas++; q.falhas--; q.recuperadas++; empresas.push({ empresa: c.nome, cnpj: c.cnpj }); guardarVer(c, r);
           if (!r.projetos) q.semProjeto++;
           if (r.truncado) q.truncadas++;
@@ -410,8 +427,8 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   }
   if (fatal) throw fatal;
   const aut = classificarAutores(docs, { equipeIds });
-  const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas } });
-  return { docs, empresas, qualidade: q, ver, verEmpresa };
+  const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, incremental: !!base });
+  return { docs, empresas, qualidade: q, ver, verEmpresa, modProj };
 }
 
 // ---------- Diagnóstico (só nomes de campos, nunca valores) ----------
@@ -537,6 +554,30 @@ export function precisaColetar({ snapshot, cfg, agora = Date.now(), estado }) {
   if (!velho) return false;
   if (estado && estado.fimEm && estado.estado !== 'ok' && agora - estado.fimEm < 30 * 60 * 1000) return false;   // falhou há pouco: espera 30 min
   return true;
+}
+
+/**
+ * Leitura incremental (0.43.7): pode reaproveitar as pastas que não mudaram desde a leitura anterior?
+ * Só se a última leitura INTEIRA (todas as pastas abertas) foi há menos de `horasInteira` (24 h: uma inteira por dia pega o que a data não mostra,
+ * como arquivo apagado), se nela a data de cada departamento acompanhou tudo o que entrou dentro dele (medição, 99% ou mais de pelo menos 50),
+ * e se a origem dos arquivos foi separada pela equipe do escritório (a heurística precisaria de todos os arquivos com o autor, que não fica guardado).
+ */
+export function podeIncremental(base, { agora = Date.now(), equipeIds, horasInteira = 24, minimo = 50, taxa = 0.99 } = {}) {
+  if (!base || base.fonte !== 'onvio' || base.parcial || base.lendo) return { ok: false, motivo: 'sem-base' };
+  if (!base.modProj || !Object.keys(base.modProj).length) return { ok: false, motivo: 'sem-datas' };
+  if (!base.inteiraEm || agora - base.inteiraEm >= horasInteira * 36e5) return { ok: false, motivo: 'inteira-velha' };
+  const d = base.datasInteira || {};
+  if (!(d.projetos >= minimo) || d.projetosOk / d.projetos < taxa) return { ok: false, motivo: 'datas-nao-confiaveis' };
+  const aut = base.qualidade && base.qualidade.autores;
+  if (!aut || aut.metodo !== 'equipe' || !equipeIds || !equipeIds.size) return { ok: false, motivo: 'sem-equipe' };
+  return { ok: true };
+}
+/** A leitura anterior arrumada por empresa (CNPJ ou nome): datas dos projetos, forma e arquivos. */
+export function baseIncremental(snap) {
+  const porEmpresa = new Map();
+  for (const [k, v] of Object.entries(snap.modProj || {})) porEmpresa.set(k, { raiz: !!v.r, mods: v.m || {}, docs: [] });
+  for (const d of snap.docs || []) { const a = porEmpresa.get(d.cnpj || d.empresa || ''); if (a) a.docs.push(d); }
+  return { porEmpresa, ver: snap.ver || {} };
 }
 
 /** Releitura rápida (as empresas prioritárias) quando os dados são recentes mas têm mais de `minutos`. */

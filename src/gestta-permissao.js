@@ -75,9 +75,11 @@ export async function tirarPermissao(itens, codigo, { ler, escrever, parar, onPr
 }
 
 /** Desfaz: devolve a permissão a cada um, só se ainda estiver sem ela (nada mais muda na lista). */
-export async function devolverPermissao(feitos, { ler, escrever, parar, pausaMs = 250 } = {}) {
+export async function devolverPermissao(feitos, { ler, escrever, parar, onProgresso, pausaMs = 250 } = {}) {
   const res = { feitos: [], falhas: [], parou: '' };
-  for (const f of feitos.slice().reverse()) {
+  const lista = feitos.slice().reverse();
+  for (const [i, f] of lista.entries()) {
+    if (onProgresso) onProgresso({ feito: i, total: lista.length, ok: res.feitos.length });      // o da vez (a tela mostra quem está sendo desfeito)
     if (parar && parar()) { res.parou = 'pedido'; break; }
     let d; try { d = await ler(urlUsuario(f.id)); } catch (e) { res.falhas.push({ ...f, motivo: 'sem-leitura' }); continue; }
     const atual = listaDoCadastro(d); if (!atual) { res.falhas.push({ ...f, motivo: 'formato' }); continue; }

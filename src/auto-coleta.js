@@ -3,10 +3,10 @@
 // e entrega dados parciais ao painel a cada poucos segundos (o painel cresce enquanto lê). Terminada a leitura completa, relê só as
 // empresas prioritárias a cada 10 min e a leitura completa a cada `horasAuto`. SÓ LEITURA (mesma lista fechada de rotas).
 // Para sozinha com acesso de cliente, se a sessão cair ou se o Onvio pedir calma. Uma trava impede duas abas lendo ao mesmo tempo.
-import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
+import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, podeIncremental, baseIncremental, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
 import { loadConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from './config.js';
 export const CHAVE_PASTAS_MODELO = 'monitor-pastas-modelo';
-import { loadSnapshot, saveSnapshot, saveSnapshotCompleto, duracaoDe as duracao } from './snapshot.js';
+import { loadSnapshot, saveSnapshot, saveSnapshotCompleto, loadSnapshotCompleto, duracaoDe as duracao } from './snapshot.js';
 import { REGRA_TREINADAS, puxarTreinados, CHAVE_HUB_ESTADO } from './hub-treinados.js';
 import { lerEnviosPorSolicitacao, assinaturaTreinadas } from './solicitacoes.js';
 import { rodarHistorico } from './historico-auto.js';
@@ -28,6 +28,18 @@ async function pegarTrava() {
   return ((await st().get(CHAVE_TRAVA))[CHAVE_TRAVA] || {}).id === idAba;       // se duas abas escreveram juntas, só uma fica
 }
 const batida = () => st().set({ [CHAVE_TRAVA]: { id: idAba, em: Date.now() } }).catch(() => {});
+/** Fluidez (0.43.7): o andamento vai ao armazenamento no máximo uma vez a cada `ms` (cada gravação acorda todas as telas da extensão); o último sempre vai. */
+export function espacado(fn, ms = 700, agora = () => Date.now()) {
+  let ultimo = -Infinity, guardado = null, timer = null;
+  const f = (...a) => {
+    const t = agora();
+    if (t - ultimo >= ms) { ultimo = t; guardado = null; if (timer) { clearTimeout(timer); timer = null; } return fn(...a); }
+    guardado = a;
+    if (!timer) timer = setTimeout(() => { timer = null; if (guardado) { ultimo = agora(); const g = guardado; guardado = null; fn(...g); } }, ms - (t - ultimo));
+  };
+  f.parar = () => { guardado = null; if (timer) { clearTimeout(timer); timer = null; } };      // antes do aviso final (um atrasado não pode passar por cima dele)
+  return f;
+}
 const soltar = async () => { try { const t = (await st().get(CHAVE_TRAVA))[CHAVE_TRAVA]; if (t && t.id === idAba) await st().remove(CHAVE_TRAVA); } catch (x) { /* nada */ } };
 
 // Dois jeitos de ler: de dentro da página (mesma origem, com o cookie) e, se não der, pelo service worker no mundo da página.
@@ -83,15 +95,27 @@ async function leituraCompleta(cfg, avisa) {
   const ativas = clientes.filter(c => !c.inativo && c.ids.length).length;
   const prioridade = new Set([...(cfg.trained || []).map(t => t.cnpj), ...raizesParaLer(cfg.trained)]);   // treinadas e seus outros estabelecimentos (mesma raiz) primeiro
   const equipeIds = await equipeSegura(f);
-  const montar = (r, parcial) => ({ fonte: 'onvio', coletadoEm: Date.now(), docs: r.docs, empresas: r.empresas || [], ver: r.ver || {}, verEmpresa: r.verEmpresa || {}, totalEmpresas: ativas, qualidade: r.qualidade, parcial, lendo: parcial, falhaCnd: falhaCnd || '', auto: true, via: base.via || '' });
+  // incremental (0.43.7): com a última leitura confiável, as pastas que não mudaram vêm dela; senão, inteira (e ela renova a medição)
+  const anterior = await loadSnapshotCompleto();
+  const inc = podeIncremental(anterior, { equipeIds });
+  const baseInc = inc.ok ? baseIncremental(anterior) : null;
+  const montar = (r, parcial) => ({ fonte: 'onvio', coletadoEm: Date.now(), docs: r.docs, empresas: r.empresas || [], ver: r.ver || {}, verEmpresa: r.verEmpresa || {}, totalEmpresas: ativas, qualidade: r.qualidade, parcial, lendo: parcial, falhaCnd: falhaCnd || '', auto: true, via: base.via || '',
+    modProj: r.modProj || (anterior && anterior.modProj) || {},
+    incremental: !!baseInc, motivoInteira: baseInc ? '' : inc.motivo,
+    inteiraEm: baseInc ? anterior.inteiraEm : (parcial ? (anterior && anterior.inteiraEm) || 0 : Date.now()),
+    datasInteira: baseInc ? anterior.datasInteira : (parcial ? (anterior && anterior.datasInteira) || null : (r.qualidade && r.qualidade.datasPastas) || null) });
   const t0 = Date.now();
   avisa({ estado: 'rodando', feito: 0, total: ativas, msg: `0 de ${ativas} empresas` });
-  const r = await coletar(f, clientes, { limite: 0, pausa, conhecidas: cfg.allowedFolders, descer: DEPARTAMENTOS_LIDOS, paralelo: PARALELO, rapido: true, prioridade, equipeIds,
-    onProgresso: p => { batida(); avisa({ estado: 'rodando', feito: p.feito, total: p.total, msg: `${p.feito} de ${p.total} empresas${previsao(t0, p.feito, p.total)}` }); },
+  const andou = espacado(avisa, 700), bate = espacado(batida, 5000);
+  let r; try { r = await coletar(f, clientes, { limite: 0, pausa, conhecidas: cfg.allowedFolders, descer: DEPARTAMENTOS_LIDOS, paralelo: PARALELO, rapido: true, prioridade, equipeIds, base: baseInc,
+    onProgresso: p => { bate(); andou({ estado: 'rodando', feito: p.feito, total: p.total, msg: `${p.feito} de ${p.total} empresas${previsao(t0, p.feito, p.total)}` }); },
+    // com uma leitura completa guardada, a tela mostra ela até a nova terminar: as parciais (cópia grande da lista) quase não são gravadas
+    cadaParcialMs: anterior && anterior.fonte === 'onvio' ? 60000 : 2500,
     onParcial: async p => { await saveSnapshot(montar(p, true)); } });
+  } finally { andou.parar(); bate.parar(); }
   const final = montar(r, !!r.qualidade.interrompida);
   const ms = Date.now() - t0, e = lim.estatisticas(), daAba = aba.fim();
-  final.desempenho = { ...daAba, ms, empresas: r.qualidade.lidas, falhas: r.qualidade.falhas, recuperadas: r.qualidade.recuperadas || 0, pastasVaziasPuladas: r.qualidade.pastasVaziasPuladas || 0, paginasPoupadas: r.qualidade.paginasPoupadas || 0, datasPastas: r.qualidade.datasPastas || null, chamadas: e.chamadas, chamadasPorSegundo: ms ? Math.round(e.chamadas / (ms / 1000) * 10) / 10 : 0, latenciaMediaMs: e.latenciaMediaMs, limiteFinal: e.limiteFinal, limitePico: e.limitePico, recuos: e.recuos, reducoesPorLentidao: e.reducoesPorLentidao, porRota: Object.fromEntries(Object.entries(rotas).sort((a, b) => b[1] - a[1]).slice(0, 6)) };
+  final.desempenho = { ...daAba, ms, empresas: r.qualidade.lidas, falhas: r.qualidade.falhas, recuperadas: r.qualidade.recuperadas || 0, pastasVaziasPuladas: r.qualidade.pastasVaziasPuladas || 0, paginasPoupadas: r.qualidade.paginasPoupadas || 0, datasPastas: r.qualidade.datasPastas || null, incremental: !!baseInc, reaproveitados: r.qualidade.reaproveitados || 0, chamadas: e.chamadas, chamadasPorSegundo: ms ? Math.round(e.chamadas / (ms / 1000) * 10) / 10 : 0, latenciaMediaMs: e.latenciaMediaMs, limiteFinal: e.limiteFinal, limitePico: e.limitePico, recuos: e.recuos, reducoesPorLentidao: e.reducoesPorLentidao, porRota: Object.fromEntries(Object.entries(rotas).sort((a, b) => b[1] - a[1]).slice(0, 6)) };
   await saveSnapshot(final);
   if (!final.parcial) await saveSnapshotCompleto(final);                 // só uma leitura que terminou vira o "último resultado completo"
   avisa({ estado: 'ok', fimEm: Date.now(), feito: r.qualidade.lidas, total: ativas, msg: `Leitura concluída: ${r.qualidade.lidas} empresas em ${duracao(ms)}` });
@@ -105,12 +129,15 @@ async function leituraRapida(cfg, snap, avisa) {
   if (!alvo.length) return;
   const { f } = criarFetcher();
   const equipeIds = await equipeSegura(f);
+  const baseInc = podeIncremental(snap, { equipeIds }).ok ? baseIncremental(snap) : null;
   avisa({ estado: 'rodando', feito: 0, total: alvo.length, msg: `Atualizando ${alvo.length} empresas treinadas…`, rapida: true });
-  const r = await coletar(f, alvo, { limite: 0, pausa, conhecidas: cfg.allowedFolders, descer: DEPARTAMENTOS_LIDOS, paralelo: PARALELO, rapido: true, equipeIds,
-    onProgresso: p => { batida(); avisa({ estado: 'rodando', feito: p.feito, total: p.total, msg: `Atualizando treinadas: ${p.feito} de ${p.total}`, rapida: true }); } });
+  const andou = espacado(avisa, 700), bate = espacado(batida, 5000);
+  let r; try { r = await coletar(f, alvo, { limite: 0, pausa, conhecidas: cfg.allowedFolders, descer: DEPARTAMENTOS_LIDOS, paralelo: PARALELO, rapido: true, equipeIds, base: baseInc,
+    onProgresso: p => { bate(); andou({ estado: 'rodando', feito: p.feito, total: p.total, msg: `Atualizando treinadas: ${p.feito} de ${p.total}`, rapida: true }); } });
+  } finally { andou.parar(); bate.parar(); }
   const atual = await loadSnapshot();
   const base = atual && atual.fonte === 'onvio' ? atual : snap;
-  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, alvo.map(c => c.cnpj)), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, rapidaEm: Date.now() };
+  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, alvo.map(c => c.cnpj)), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, modProj: { ...(base.modProj || {}), ...(r.modProj || {}) }, rapidaEm: Date.now() };
   await saveSnapshot(novo);
   if (!novo.lendo && !novo.parcial) await saveSnapshotCompleto(novo);
   avisa({ estado: 'ok', fimEm: Date.now(), feito: r.qualidade.lidas, total: alvo.length, msg: `Treinadas atualizadas: ${r.qualidade.lidas}`, rapida: true });
