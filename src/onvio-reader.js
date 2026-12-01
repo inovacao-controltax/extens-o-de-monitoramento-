@@ -182,7 +182,7 @@ export const tamanhoDaPagina = () => TAM_PAGINA;
 const URL_FILHOS = (tipo, id, de, n = TAM_PAGINA) => `${API}storage/v2/${tipo}/${encodeURIComponent(id)}/children?from=${de}&pageSize=${n}&sort=name:asc&containersOnly=false&trashed=false&countDocuments=false&calculateLocks=true`;
 
 /** O que a leitura deixou de pedir ao Onvio sem perder nada (para o Desempenho): zerado a cada coleta. */
-export const ESTAT = { pastasVazias: 0, paginasPoupadas: 0, reaproveitados: 0, datas: { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 } };
+export const ESTAT = { pastasVazias: 0, paginasPoupadas: 0, reaproveitados: 0, confere: { iguais: 0, diferentes: 0 }, datas: { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 } };
 // Medição (só contagem, nada muda na leitura): a data de alteração que o Onvio dá a uma pasta acompanha o que entra lá dentro, até nas subpastas?
 // Se sempre acompanhar, a leitura pode pular as pastas que não mudaram desde a última leitura. "ok" = nada dentro é mais novo que a data da pasta.
 const quando = v => { const t = Date.parse(v || ''); return isNaN(t) ? 0 : t; };
@@ -302,8 +302,24 @@ export async function pastasDoModelo(fetcher, clientes, codigo = '9999') {
  */
 /** O Onvio diz, na própria listagem, que a pasta não tem nada (nem arquivo nem subpasta): não precisa abrir. Só vale com a informação explícita. */
 export const pastaSemNada = x => !!x && (x.hasChildren === false || (x.hasFiles === false && x.hasFolders === false));
-/** Arquivos de um projeto (departamento) na lista que já foi lida: os da pasta com o nome dele e das subpastas (ou todos, na raiz única). */
-const docsDoProjeto = (docs, nome, raiz) => (docs || []).filter(d => d.arquivo && (raiz || d.pasta === nome || String(d.pasta || '').startsWith(nome + '/'))).map(d => ({ ...d }));
+// ---- Leitura incremental (0.43.7 e 0.43.8) ----
+// Cada pasta (departamento ou subpasta) lida ganha uma marca: a data de alteração que o Onvio dá + o caminho (resumido). Na leitura seguinte,
+// a pasta com a mesma marca não é aberta: os arquivos dela (e das subpastas) vêm da leitura anterior. Pasta movida ou renomeada muda o caminho,
+// então é lida de novo. Duas pastas irmãs com o mesmo nome são sempre lidas (o caminho não as separa).
+const hashTxt = t => { let h = 2166136261; for (let k = 0; k < t.length; k++) { h ^= t.charCodeAt(k); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+export const marcaPasta = (mod, caminho) => mod ? `${Math.round(mod / 1000).toString(36)}.${hashTxt(caminho.join('/'))}` : '';
+const caminhoTxt = c => c.join('/');
+const sobCaminho = (d, P) => d.arquivo && (P === '' || d.pasta === P || String(d.pasta || '').startsWith(P + '/'));
+/** Assinatura do que está numa pasta (e nas subpastas): só id, nome e pasta de cada arquivo. Para conferir se a data do Onvio acompanhou tudo. */
+const assinatura = (docs, P) => docs.filter(d => sobCaminho(d, P)).map(d => `${d.docId}|${d.arquivo}|${d.pasta}`).sort().join('\n');
+const repetidos = lista => { const vistos = new Set(), dup = new Set(); for (const x of lista) { const n = semAcento(nomeDe(x)); if (vistos.has(n)) dup.add(n); vistos.add(n); } return dup; };
+
+/**
+ * Lê as pastas e arquivos de UMA empresa. `antes` (opcional) = a leitura anterior dela: { marcas: {id: marca}, docs, reusar, pastas, conferir, amostra }.
+ *  - reusar: pasta com a mesma marca vem da leitura anterior (só os departamentos; com `pastas`, também as subpastas);
+ *  - conferir: lê tudo e, nas pastas com a mesma marca, compara o que achou com o da leitura anterior (prova se a data pega também apagar e renomear);
+ *  - amostra(): na leitura que reaproveita, sorteia pastas para ler mesmo assim e conferir (rede de segurança contínua).
+ */
 export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMax = 3000, conhecidas = [], soConhecidas = false, descer, rapido = false, antes = null } = {}) {
   if (rapido) pausa = null;                                     // modo rápido: sem pausas; o limite geral de chamadas (limitado) protege o Onvio
   let projetos = [];
@@ -321,33 +337,54 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
   const ver = {}, caminhoDe = x => { const v = x && (x.staffCenterViewPath || x.viewPath); return typeof v === 'string' && v.length <= 400 ? v : ''; };
   for (const p of projetos) { const v = caminhoDe(p); if (v) ver[String(p.id)] = v; }
   const desce = p => !soConhecidas || raizUnica || lerSo.has(semAcento(nomeDe(p)));
-  // Leitura incremental (0.43.7): o projeto cuja data de alteração é a mesma da última leitura não é aberto de novo; os arquivos dele vêm
-  // da leitura anterior. Só com `antes` (quem chama decide se a medição das datas permite) e com a mesma forma (raiz única ou não).
-  const mods = {}, reaproveitados = [];
-  const docsAntes = [];
-  const fila = projetos.filter(desce).filter(p => {
-    const m = quando(p.modifiedDate);
-    if (m) mods[String(p.id)] = m;
-    if (pastaSemNada(p)) { ESTAT.pastasVazias++; return false; }
-    if (antes && m && antes.raiz === raizUnica && antes.mods && antes.mods[String(p.id)] === m) {
-      docsAntes.push(...docsDoProjeto(antes.docs, nomeDe(p), raizUnica)); reaproveitados.push(String(p.id)); ESTAT.reaproveitados++; return false;
-    }
-    return true; }).map(p => { const g = { mod: quando(p.modifiedDate), max: 0, projeto: true }; regs.push(g); return { tipo: 'Projects', id: p.id, caminho: raizUnica ? [] : [nomeDe(p)], prof: 0, regs: [g] }; });
+  const marcas = {}, docsAntes = [], conferir = [];       // conferir: [caminho] das pastas lidas que tinham a mesma marca
+  let reaproveitados = 0;
+  const marcaAntes = id => (antes && antes.marcas && antes.marcas[String(id)]) || '';
+  // decide, para uma pasta com marca igual à anterior, se vem da leitura anterior (true) ou é lida (false, e entra na conferência)
+  const reusa = (id, marca, caminho, ehSub, dup) => {
+    if (!antes || !marca || dup || marcaAntes(id) !== marca) return false;
+    if (antes.conferir || (antes.amostra && antes.amostra())) { conferir.push(caminhoTxt(caminho)); return false; }
+    if (!antes.reusar || (ehSub && !antes.pastas)) return false;
+    docsAntes.push(...antes.docs.filter(d => sobCaminho(d, caminhoTxt(caminho))).map(d => ({ ...d }))); reaproveitados++; ESTAT.reaproveitados++;
+    return true;
+  };
+  const dupProj = repetidos(projetos);
+  const fila = [];
+  for (const p of projetos.filter(desce)) {
+    const caminho = raizUnica ? [] : [nomeDe(p)], m = quando(p.modifiedDate), marca = marcaPasta(m, caminho);
+    if (marca) marcas[String(p.id)] = marca;
+    if (pastaSemNada(p)) { ESTAT.pastasVazias++; continue; }
+    if (reusa(p.id, marca, caminho, false, dupProj.has(semAcento(nomeDe(p))))) continue;
+    const g = { mod: m, max: 0, projeto: true }; regs.push(g);
+    fila.push({ tipo: 'Projects', id: p.id, caminho, prof: 0, regs: [g] });
+  }
   const docs = projetos.filter(p => !desce(p)).map(p => ({ empresa: cliente.nome, cnpj: cliente.cnpj, pasta: nomeDe(p), arquivo: '', data: '', origem: 'sistema',
     // o que o Onvio informa da pasta (sem abrir): vazia? (hasChildren) e se o usuário pode excluir. null = o Onvio não disse.
     pastaId: p.id != null ? String(p.id) : '', pastaTipo: 'Projects', vazia: p.hasChildren === false ? true : p.hasChildren === true ? false : null, podeExcluir: p.permissions && typeof p.permissions.delete === 'boolean' ? p.permissions.delete : null }));
   const _amostra = { pasta: null, doc: null }; let truncado = false, itens = 0;
-  const NOS_POR_VEZ = rapido ? 4 : 1;                           // pastas da mesma empresa lidas juntas (o resultado é o mesmo, só chega antes)
+  const NOS_POR_VEZ = rapido ? 6 : 1;                           // pastas da mesma empresa lidas juntas (o resultado é o mesmo, só chega antes)
   while (fila.length) {
     const lote = fila.splice(0, NOS_POR_VEZ);
     if (pausa) await pausa(120);
     const lidos = await Promise.all(lote.map(async no => ({ no, filhos: await filhosDe(fetcher, no.tipo, no.id, pausa) })));
     for (const { no, filhos } of lidos) {
+      const dup = repetidos(filhos.filter(ehPasta));
       for (const x of filhos) {
         if (++itens > itensMax) { truncado = true; break; }
         const tx = Math.max(quando(x.createdDate), quando(x.modifiedDate));
         if (tx) for (const g of no.regs || []) if (tx > g.max) g.max = tx;
-        if (ehPasta(x)) { _amostra.pasta = _amostra.pasta || x; if (pastaSemNada(x)) { ESTAT.pastasVazias++; continue; } if (no.prof < profMax && x.id != null) { const g = { mod: quando(x.modifiedDate), max: 0 }; regs.push(g); { const v = caminhoDe(x); if (v) ver[String(x.id)] = v; } fila.push({ tipo: 'Folders', id: x.id, caminho: [...no.caminho, nomeDe(x)], prof: no.prof + 1, regs: [...(no.regs || []), g] }); } else truncado = true; }
+        if (ehPasta(x)) {
+          _amostra.pasta = _amostra.pasta || x;
+          if (pastaSemNada(x)) { ESTAT.pastasVazias++; continue; }
+          if (no.prof < profMax && x.id != null) {
+            const caminho = [...no.caminho, nomeDe(x)], m = quando(x.modifiedDate), marca = marcaPasta(m, caminho);
+            if (marca) marcas[String(x.id)] = marca;
+            { const v = caminhoDe(x); if (v) ver[String(x.id)] = v; }
+            if (reusa(x.id, marca, caminho, true, dup.has(semAcento(nomeDe(x))))) continue;
+            const g = { mod: m, max: 0 }; regs.push(g);
+            fila.push({ tipo: 'Folders', id: x.id, caminho, prof: no.prof + 1, regs: [...(no.regs || []), g] });
+          } else truncado = true;
+        }
         else { _amostra.doc = _amostra.doc || x; docs.push({ empresa: cliente.nome, cnpj: cliente.cnpj, pasta: no.caminho.join('/'), arquivo: nomeDe(x), docId: x.id != null ? String(x.id) : '', pastaId: no.id != null ? String(no.id) : '', pastaTipo: no.tipo, data: dia(x.createdDate || x.modifiedDate), origem: origemDoDocumento(x), autor: autorDe(x), eu: !!(x.createdBy && x.createdBy.isCurrentUser) }); }
       }
       if (itens > itensMax) break;
@@ -355,10 +392,18 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
     if (itens > itensMax) break;
   }
   if (!truncado) contarDatas(regs);      // leitura cortada não serve para medir
+  // conferência: o que estava na pasta com a mesma data é exatamente o que estava antes? (cada pasta conta uma vez; as de dentro de uma conferida já estão nela)
+  const conf = { iguais: 0, diferentes: 0 };
+  if (!truncado && conferir.length) {
+    const lidosAgora = docs.concat(docsAntes);
+    for (const P of conferir) { if (assinatura(lidosAgora, P) === assinatura(antes.docs, P)) conf.iguais++; else conf.diferentes++; }
+    ESTAT.confere.iguais += conf.iguais; ESTAT.confere.diferentes += conf.diferentes;
+  }
   docs.push(...docsAntes);
   const verEmpresa = projetos.map(caminhoDe).find(Boolean) || '';
-  // as datas só valem para a próxima leitura se esta leu tudo (cortada = a próxima abre de novo)
-  return { docs, projetos: projetos.length, raizUnica, truncado, _amostra, ver, verEmpresa, mods: truncado ? null : mods, reaproveitados: reaproveitados.length };
+  // as marcas só valem para a próxima leitura se esta leu tudo (cortada = a próxima abre de novo). As das subpastas que vieram da leitura anterior
+  // continuam valendo (quem junta é coletar).
+  return { docs, projetos: projetos.length, raizUnica, truncado, _amostra, ver, verEmpresa, marcas: truncado ? null : marcas, reaproveitados, confere: conf };
 }
 
 /**
@@ -372,11 +417,13 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   if (prioridade && prioridade.size) alvo = [...alvo.filter(ehPrior), ...alvo.filter(c => !ehPrior(c))];
   alvo = alvo.slice(0, limite > 0 ? limite : undefined);
   const docs = [], q = { empresas: alvo.length, lidas: 0, falhas: 0, semProjeto: 0, truncadas: 0, semCnpj: 0, docs: 0, origemIndefinida: 0 };
-  ESTAT.pastasVazias = 0; ESTAT.paginasPoupadas = 0; ESTAT.reaproveitados = 0; ESTAT.datas = { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 };
+  ESTAT.pastasVazias = 0; ESTAT.paginasPoupadas = 0; ESTAT.reaproveitados = 0; ESTAT.confere = { iguais: 0, diferentes: 0 }; ESTAT.datas = { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 };
   let i = 0, fatal = null, ultimo = 0, gravando = null, recusasSessao = 0;
-  const ver = base && base.ver ? { ...base.ver } : {}, verEmpresa = {}, modProj = {}, chaveDe = c => c.cnpj || c.nome || '';
-  const guardarVer = (c, r) => { Object.assign(ver, r.ver || {}); if (r.verEmpresa && c.cnpj) verEmpresa[c.cnpj] = r.verEmpresa; if (r.mods && chaveDe(c)) modProj[chaveDe(c)] = { r: r.raizUnica ? 1 : 0, m: r.mods }; };
-  const antesDe = c => { if (!base || !base.porEmpresa) return null; const a = base.porEmpresa.get(chaveDe(c)); return a || null; };
+  const ver = base && base.ver ? { ...base.ver } : {}, verEmpresa = {}, marcas = {}, chaveDe = c => c.cnpj || c.nome || '';
+  const antesDe = c => { if (!base || !base.porEmpresa) return null; const a = base.porEmpresa.get(chaveDe(c)); return a ? { ...a, reusar: base.modo === 'reusar', conferir: base.modo === 'conferir', pastas: !!base.pastas, amostra: base.amostra } : null; };
+  // marcas para a próxima leitura: as desta; quando algo veio da leitura anterior, as de lá continuam valendo para as subpastas não abertas
+  const guardarVer = (c, r) => { Object.assign(ver, r.ver || {}); if (r.verEmpresa && c.cnpj) verEmpresa[c.cnpj] = r.verEmpresa;
+    const k = chaveDe(c), a = antesDe(c); if (r.marcas && k) marcas[k] = r.reaproveitados && a ? { ...a.marcas, ...r.marcas } : r.marcas; };
   // Uma recusa numa empresa não prova que a sessão caiu (o Onvio recusa pastas soltas): confere a sessão antes de parar tudo.
   // Mais de 30 recusas com a sessão viva também param (algo está errado e não adianta insistir).
   const sessaoViva = async () => { if (++recusasSessao > 30) return false; try { await fetcher(API + 'security/v1/session-and-bindings'); return true; } catch (e) { return false; } }; const falhadas = [], empresas = [];   // empresas = as que foram lidas (mesmo sem nenhum arquivo): para listar quem nunca enviou                       // o 1º parcial sai logo depois da 1ª empresa
@@ -427,8 +474,8 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   }
   if (fatal) throw fatal;
   const aut = classificarAutores(docs, { equipeIds });
-  const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, incremental: !!base });
-  return { docs, empresas, qualidade: q, ver, verEmpresa, modProj };
+  const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, confere: { ...ESTAT.confere }, modo: base ? base.modo : 'inteira' });
+  return { docs, empresas, qualidade: q, ver, verEmpresa, marcas };
 }
 
 // ---------- Diagnóstico (só nomes de campos, nunca valores) ----------
@@ -557,27 +604,33 @@ export function precisaColetar({ snapshot, cfg, agora = Date.now(), estado }) {
 }
 
 /**
- * Leitura incremental (0.43.7): pode reaproveitar as pastas que não mudaram desde a leitura anterior?
- * Só se a última leitura INTEIRA (todas as pastas abertas) foi há menos de `horasInteira` (24 h: uma inteira por dia pega o que a data não mostra,
- * como arquivo apagado), se nela a data de cada departamento acompanhou tudo o que entrou dentro dele (medição, 99% ou mais de pelo menos 50),
- * e se a origem dos arquivos foi separada pela equipe do escritório (a heurística precisaria de todos os arquivos com o autor, que não fica guardado).
+ * Como ler agora (0.43.8), a partir da última leitura guardada:
+ *  - 'inteira': sem marcas da anterior (primeira vez): abre tudo;
+ *  - 'conferir': abre tudo e compara, nas pastas com a mesma marca, o que achou com o da anterior. Acontece quando a última leitura inteira
+ *    passou do prazo (24 h; 7 dias depois que as conferências provaram que a data do Onvio pega tudo, inclusive arquivo apagado e renomeado:
+ *    pelo menos 200 pastas conferidas e nenhuma diferença), quando a medição das datas não deixa reaproveitar ou sem a equipe do escritório;
+ *  - 'reusar': as pastas com a mesma marca vêm da anterior (as subpastas só se a medição das subpastas também passou), e 3% delas
+ *    são abertas assim mesmo e conferidas (uma diferença manda ler tudo de novo).
  */
-export function podeIncremental(base, { agora = Date.now(), equipeIds, horasInteira = 24, minimo = 50, taxa = 0.99 } = {}) {
-  if (!base || base.fonte !== 'onvio' || base.parcial || base.lendo) return { ok: false, motivo: 'sem-base' };
-  if (!base.modProj || !Object.keys(base.modProj).length) return { ok: false, motivo: 'sem-datas' };
-  if (!base.inteiraEm || agora - base.inteiraEm >= horasInteira * 36e5) return { ok: false, motivo: 'inteira-velha' };
+export const CONFERE_MINIMO = 200, AMOSTRA_CONFERE = 0.03;
+export const datasProvadas = c => !!c && c.iguais >= CONFERE_MINIMO && c.diferentes === 0;
+export function planoLeitura(base, { agora = Date.now(), equipeIds, minimo = 50, taxa = 0.99 } = {}) {
+  if (!base || base.fonte !== 'onvio' || base.parcial || base.lendo || !base.marcas || !Object.keys(base.marcas).length) return { modo: 'inteira', motivo: 'sem-datas' };
+  const horas = datasProvadas(base.confere) ? 7 * 24 : 24;
+  if (!base.inteiraEm || agora - base.inteiraEm >= horas * 36e5) return { modo: 'conferir', motivo: 'inteira-velha' };
+  if (base.confere && base.confere.diferentes > 0) return { modo: 'conferir', motivo: 'diferenca' };
   const d = base.datasInteira || {};
-  if (!(d.projetos >= minimo) || d.projetosOk / d.projetos < taxa) return { ok: false, motivo: 'datas-nao-confiaveis' };
+  if (!(d.projetos >= minimo) || d.projetosOk / d.projetos < taxa) return { modo: 'conferir', motivo: 'datas-nao-confiaveis' };
   const aut = base.qualidade && base.qualidade.autores;
-  if (!aut || aut.metodo !== 'equipe' || !equipeIds || !equipeIds.size) return { ok: false, motivo: 'sem-equipe' };
-  return { ok: true };
+  if (!aut || aut.metodo !== 'equipe' || !equipeIds || !equipeIds.size) return { modo: 'conferir', motivo: 'sem-equipe' };
+  return { modo: 'reusar', pastas: d.pastas >= minimo && d.pastasOk / d.pastas >= taxa };
 }
-/** A leitura anterior arrumada por empresa (CNPJ ou nome): datas dos projetos, forma e arquivos. */
-export function baseIncremental(snap) {
+/** A leitura anterior arrumada por empresa (CNPJ ou nome): marcas e arquivos. */
+export function baseIncremental(snap, plano, { amostra = () => Math.random() < AMOSTRA_CONFERE } = {}) {
   const porEmpresa = new Map();
-  for (const [k, v] of Object.entries(snap.modProj || {})) porEmpresa.set(k, { raiz: !!v.r, mods: v.m || {}, docs: [] });
+  for (const [k, m] of Object.entries(snap.marcas || {})) porEmpresa.set(k, { marcas: m || {}, docs: [] });
   for (const d of snap.docs || []) { const a = porEmpresa.get(d.cnpj || d.empresa || ''); if (a) a.docs.push(d); }
-  return { porEmpresa, ver: snap.ver || {} };
+  return { porEmpresa, ver: snap.ver || {}, modo: plano.modo, pastas: !!plano.pastas, amostra: plano.modo === 'reusar' ? amostra : null };
 }
 
 /** Releitura rápida (as empresas prioritárias) quando os dados são recentes mas têm mais de `minutos`. */

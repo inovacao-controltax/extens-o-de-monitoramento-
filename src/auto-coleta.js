@@ -3,7 +3,7 @@
 // e entrega dados parciais ao painel a cada poucos segundos (o painel cresce enquanto lê). Terminada a leitura completa, relê só as
 // empresas prioritárias a cada 10 min e a leitura completa a cada `horasAuto`. SÓ LEITURA (mesma lista fechada de rotas).
 // Para sozinha com acesso de cliente, se a sessão cair ou se o Onvio pedir calma. Uma trava impede duas abas lendo ao mesmo tempo.
-import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, podeIncremental, baseIncremental, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
+import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, planoLeitura, baseIncremental, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
 import { loadConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from './config.js';
 export const CHAVE_PASTAS_MODELO = 'monitor-pastas-modelo';
 import { loadSnapshot, saveSnapshot, saveSnapshotCompleto, loadSnapshotCompleto, duracaoDe as duracao } from './snapshot.js';
@@ -95,15 +95,19 @@ async function leituraCompleta(cfg, avisa) {
   const ativas = clientes.filter(c => !c.inativo && c.ids.length).length;
   const prioridade = new Set([...(cfg.trained || []).map(t => t.cnpj), ...raizesParaLer(cfg.trained)]);   // treinadas e seus outros estabelecimentos (mesma raiz) primeiro
   const equipeIds = await equipeSegura(f);
-  // incremental (0.43.7): com a última leitura confiável, as pastas que não mudaram vêm dela; senão, inteira (e ela renova a medição)
+  // incremental (0.43.7 e 0.43.8): com a última leitura confiável, as pastas que não mudaram vêm dela; senão, inteira (que renova a medição e,
+  // com a leitura anterior em mãos, confere se a data do Onvio acompanhou tudo o que mudou)
   const anterior = await loadSnapshotCompleto();
-  const inc = podeIncremental(anterior, { equipeIds });
-  const baseInc = inc.ok ? baseIncremental(anterior) : null;
+  const plano = planoLeitura(anterior, { equipeIds });
+  const baseInc = plano.modo === 'inteira' ? null : baseIncremental(anterior, plano);
+  const inteira = plano.modo !== 'reusar', ca = (anterior && anterior.confere) || { iguais: 0, diferentes: 0 };
   const montar = (r, parcial) => ({ fonte: 'onvio', coletadoEm: Date.now(), docs: r.docs, empresas: r.empresas || [], ver: r.ver || {}, verEmpresa: r.verEmpresa || {}, totalEmpresas: ativas, qualidade: r.qualidade, parcial, lendo: parcial, falhaCnd: falhaCnd || '', auto: true, via: base.via || '',
-    modProj: r.modProj || (anterior && anterior.modProj) || {},
-    incremental: !!baseInc, motivoInteira: baseInc ? '' : inc.motivo,
-    inteiraEm: baseInc ? anterior.inteiraEm : (parcial ? (anterior && anterior.inteiraEm) || 0 : Date.now()),
-    datasInteira: baseInc ? anterior.datasInteira : (parcial ? (anterior && anterior.datasInteira) || null : (r.qualidade && r.qualidade.datasPastas) || null) });
+    marcas: parcial ? (anterior && anterior.marcas) || {} : r.marcas || {},
+    leitura: plano.modo, motivoInteira: plano.motivo || '',
+    inteiraEm: !inteira || parcial ? (anterior && anterior.inteiraEm) || 0 : Date.now(),
+    datasInteira: !inteira || parcial ? (anterior && anterior.datasInteira) || null : (r.qualidade && r.qualidade.datasPastas) || null,
+    // conferência: a da última inteira; as diferenças achadas pelas amostras das leituras que reaproveitam se somam (uma basta para a próxima ler tudo)
+    confere: parcial ? ca : inteira ? (plano.modo === 'conferir' ? { ...r.qualidade.confere } : null) : { iguais: ca.iguais, diferentes: ca.diferentes + ((r.qualidade.confere || {}).diferentes || 0) } });
   const t0 = Date.now();
   avisa({ estado: 'rodando', feito: 0, total: ativas, msg: `0 de ${ativas} empresas` });
   const andou = espacado(avisa, 700), bate = espacado(batida, 5000);
@@ -115,10 +119,12 @@ async function leituraCompleta(cfg, avisa) {
   } finally { andou.parar(); bate.parar(); }
   const final = montar(r, !!r.qualidade.interrompida);
   const ms = Date.now() - t0, e = lim.estatisticas(), daAba = aba.fim();
-  final.desempenho = { ...daAba, ms, empresas: r.qualidade.lidas, falhas: r.qualidade.falhas, recuperadas: r.qualidade.recuperadas || 0, pastasVaziasPuladas: r.qualidade.pastasVaziasPuladas || 0, paginasPoupadas: r.qualidade.paginasPoupadas || 0, datasPastas: r.qualidade.datasPastas || null, incremental: !!baseInc, reaproveitados: r.qualidade.reaproveitados || 0, chamadas: e.chamadas, chamadasPorSegundo: ms ? Math.round(e.chamadas / (ms / 1000) * 10) / 10 : 0, latenciaMediaMs: e.latenciaMediaMs, limiteFinal: e.limiteFinal, limitePico: e.limitePico, recuos: e.recuos, reducoesPorLentidao: e.reducoesPorLentidao, porRota: Object.fromEntries(Object.entries(rotas).sort((a, b) => b[1] - a[1]).slice(0, 6)) };
+  final.desempenho = { ...daAba, ms, empresas: r.qualidade.lidas, falhas: r.qualidade.falhas, recuperadas: r.qualidade.recuperadas || 0, pastasVaziasPuladas: r.qualidade.pastasVaziasPuladas || 0, paginasPoupadas: r.qualidade.paginasPoupadas || 0, datasPastas: r.qualidade.datasPastas || null, leitura: plano.modo, reaproveitados: r.qualidade.reaproveitados || 0, confere: r.qualidade.confere || null, chamadas: e.chamadas, chamadasPorSegundo: ms ? Math.round(e.chamadas / (ms / 1000) * 10) / 10 : 0, latenciaMediaMs: e.latenciaMediaMs, limiteFinal: e.limiteFinal, limitePico: e.limitePico, recuos: e.recuos, reducoesPorLentidao: e.reducoesPorLentidao, porRota: Object.fromEntries(Object.entries(rotas).sort((a, b) => b[1] - a[1]).slice(0, 6)) };
   await saveSnapshot(final);
   if (!final.parcial) await saveSnapshotCompleto(final);                 // só uma leitura que terminou vira o "último resultado completo"
   avisa({ estado: 'ok', fimEm: Date.now(), feito: r.qualidade.lidas, total: ativas, msg: `Leitura concluída: ${r.qualidade.lidas} empresas em ${duracao(ms)}` });
+  // uma pasta sorteada mostrou diferença do que veio da leitura anterior: lê tudo de novo agora (nada de ficar com um dado errado até a próxima)
+  return { refazer: !final.parcial && plano.modo === 'reusar' && ((r.qualidade.confere || {}).diferentes || 0) > 0 };
 }
 /** Releitura rápida: só as empresas prioritárias (treinadas), trocando as linhas delas no que já foi lido. */
 async function leituraRapida(cfg, snap, avisa) {
@@ -129,7 +135,7 @@ async function leituraRapida(cfg, snap, avisa) {
   if (!alvo.length) return;
   const { f } = criarFetcher();
   const equipeIds = await equipeSegura(f);
-  const baseInc = podeIncremental(snap, { equipeIds }).ok ? baseIncremental(snap) : null;
+  const plano = planoLeitura(snap, { equipeIds }), baseInc = plano.modo === 'reusar' ? baseIncremental(snap, plano) : null;
   avisa({ estado: 'rodando', feito: 0, total: alvo.length, msg: `Atualizando ${alvo.length} empresas treinadas…`, rapida: true });
   const andou = espacado(avisa, 700), bate = espacado(batida, 5000);
   let r; try { r = await coletar(f, alvo, { limite: 0, pausa, conhecidas: cfg.allowedFolders, descer: DEPARTAMENTOS_LIDOS, paralelo: PARALELO, rapido: true, equipeIds, base: baseInc,
@@ -137,7 +143,8 @@ async function leituraRapida(cfg, snap, avisa) {
   } finally { andou.parar(); bate.parar(); }
   const atual = await loadSnapshot();
   const base = atual && atual.fonte === 'onvio' ? atual : snap;
-  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, alvo.map(c => c.cnpj)), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, modProj: { ...(base.modProj || {}), ...(r.modProj || {}) }, rapidaEm: Date.now() };
+  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, alvo.map(c => c.cnpj)), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, marcas: { ...(base.marcas || {}), ...(r.marcas || {}) }, rapidaEm: Date.now(),
+    confere: base.confere && baseInc ? { ...base.confere, diferentes: base.confere.diferentes + ((r.qualidade.confere || {}).diferentes || 0) } : base.confere };
   await saveSnapshot(novo);
   if (!novo.lendo && !novo.parcial) await saveSnapshotCompleto(novo);
   avisa({ estado: 'ok', fimEm: Date.now(), feito: r.qualidade.lidas, total: alvo.length, msg: `Treinadas atualizadas: ${r.qualidade.lidas}`, rapida: true });
@@ -241,7 +248,8 @@ export async function rodarAgora({ onEstado } = {}) {
     if (!completa && !rapida) return;
     rodando = true;
     if (!(await pegarTrava())) { rodando = false; return; }
-    await segurarAba(() => (completa ? leituraCompleta(cfg, avisa) : leituraRapida(cfg, snap, avisa)));
+    const res = await segurarAba(() => (completa ? leituraCompleta(cfg, avisa) : leituraRapida(cfg, snap, avisa)));
+    if (res && res.refazer) await segurarAba(() => leituraCompleta(cfg, avisa));      // a conferência achou diferença: a próxima já é inteira
   } catch (e) {
     avisa({ estado: e instanceof AuthError ? 'sem_sessao' : 'erro', fimEm: Date.now(), msg: String(e && e.message || e).slice(0, 200) });
     // a leitura parou: o que já foi lido fica, mas a tela não pode continuar dizendo "lendo ao vivo"
