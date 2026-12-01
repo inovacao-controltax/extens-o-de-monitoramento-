@@ -531,6 +531,9 @@ function blockHtml(k) {
 // De onde vem o padrão de pastas: as da empresa modelo (9999), quando já foram lidas; senão, a lista das configurações.
 // Correção de nomes (parte 1: só PROPÕE; escrever no Onvio vem depois de mapear a chamada de renomear). Só entra a proposta com competência CERTA.
 const MAX_RODADA = 200;
+// renomear: 10 por rodada (Josué, 01/12/2026: "com um número grande desse a chance de erros são maiores, coloque como 10 arquivos");
+// a confirmação mostra todos os da rodada e o próximo clique segue de onde parou
+const MAX_NOMES = 10;
 const primeiraCorrecao = () => !correcoes.rodadas.some(r => r.feitos.length);
 const ultimaRodada = () => { const l = correcoes.rodadas.filter(r => r.feitos.length && !r.desfeita); return l.length ? l[l.length - 1] : null; };
 async function guardarCorrecoes() { try { correcoes.rodadas = correcoes.rodadas.slice(-20); await chrome.storage.local.set({ 'monitor-correcoes': correcoes }); } catch (e) { /* o registro é só para desfazer */ } }
@@ -549,11 +552,11 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   let { prontas } = planoDeCorrecao(data('nomenclatura'), re, source().docs || []);
   if (soUm) prontas = soUm.novo ? [soUm] : prontas.filter(p => p.docId === soUm.docId);
   if (!prontas.length) return toast('Nenhum arquivo com proposta segura agora.', 'warn');
-  const primeira = !soUm && primeiraCorrecao(), itens = (primeira ? prontas.slice(0, 1) : prontas.slice(0, MAX_RODADA));
+  const primeira = !soUm && primeiraCorrecao(), itens = (primeira ? prontas.slice(0, 1) : prontas.slice(0, MAX_NOMES));
   // cada arquivo com a empresa, o CNPJ e a pasta, para dar para achar no Onvio e conferir
-  const amostra = itens.slice(0, 8).map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}${i.de === 'mes' || i.de === 'envio' ? `  (${ORIGEM_COMPETENCIA[i.de]})` : ''}`).join('\n\n');
+  const amostra = itens.map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}${i.de === 'mes' || i.de === 'envio' ? `  (${ORIGEM_COMPETENCIA[i.de]})` : ''}`).join('\n\n');
   // um arquivo só: "Corrigir e ver rascunho" (Josué, 30/11/2026): leva ao Onvio, com o renomear aberto e o nome novo digitado, sem gravar
-  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Corrigir e ver rascunho' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
+  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Corrigir e ver rascunho' : '', text: `${amostra}${prontas.length > itens.length ? `\n\nDepois desta rodada ainda ficam ${prontas.length - itens.length} para as próximas (de ${MAX_NOMES} em ${MAX_NOMES}).` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
   if (okc === 'extra') {          // rascunho: o Onvio abre o renomear com o nome novo digitado; nada é gravado
     const l = itens[0], ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
     verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' });
@@ -812,7 +815,7 @@ function correcaoNomesHtml() {
     <p class="note-txt" style="margin:4px 0 8px"><b>${prontas.length}</b> ${prontas.length === 1 ? 'arquivo tem' : 'arquivos têm'} proposta de competência: do nome, da pasta ou, quando o nome não diz, pela data de envio${peloEnvio ? ` (<b>${peloEnvio}</b> pelo mês anterior ao envio: confira antes)` : ''}. <b>${pendentes.length}</b> precisam da sua decisão: ${pend || 'nenhum'}.</p>
     ${prontas.length ? `<details><summary class="btn btn-sm">Ver as propostas (${Math.min(40, prontas.length)} de ${prontas.length})</summary><div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th class="col-sec">Pasta</th><th>Nome atual</th><th>Nome proposto</th></tr></thead><tbody>${prev}</tbody></table></div></details>` : ''}
     ${semId ? `<p class="note-txt" style="margin:8px 0 0"><b>${semId}</b> arquivo${semId === 1 ? '' : 's'} com proposta ${semId === 1 ? 'está' : 'estão'} sem o identificador do Onvio (leitura antiga). Rode <b>Coletar do Onvio</b> de novo para liberar o botão Corrigir.</p>` : ''}
-    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${prontas.length ? `<button type="button" class="btn btn-primary" data-corrigir-nomes>${corrigindo ? 'Parar a correção' : (primeiraCorrecao() ? 'Corrigir 1 arquivo (teste)' : `Corrigir ${Math.min(prontas.length, MAX_RODADA)} arquivo${prontas.length === 1 ? '' : 's'}`)}</button>` : ''}${ultimaRodada() && !corrigindo ? `<button type="button" class="btn" data-desfazer-nomes>Desfazer a última rodada (${ultimaRodada().feitos.length})</button>` : ''}</div>
+    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${prontas.length ? `<button type="button" class="btn btn-primary" data-corrigir-nomes>${corrigindo ? 'Parar a correção' : (primeiraCorrecao() ? 'Corrigir 1 arquivo (teste)' : `Corrigir ${Math.min(prontas.length, MAX_NOMES)} arquivo${Math.min(prontas.length, MAX_NOMES) === 1 ? '' : 's'}${prontas.length > MAX_NOMES ? ` (de ${prontas.length})` : ''}`)}</button>` : ''}${ultimaRodada() && !corrigindo ? `<button type="button" class="btn" data-desfazer-nomes>Desfazer a última rodada (${ultimaRodada().feitos.length})</button>` : ''}</div>
     <p class="note-txt" style="margin:8px 0 0">Cada arquivo é conferido no Onvio antes e renomeado <b>um por vez</b>; nada é excluído nem movido. ${primeiraCorrecao() ? 'A primeira vez corrige <b>só 1 arquivo</b>, para você conferir no Onvio antes de continuar.' : ''}${correcoes.rodadas.length ? ` Já corrigidos: ${correcoes.rodadas.reduce((s, r) => s + r.feitos.length, 0)}.` : ''}</p></div>`;
 }
 function resumoDiaHtml() {
