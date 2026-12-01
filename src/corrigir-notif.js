@@ -82,9 +82,11 @@ export async function corrigirNotificacoes(itens, alvo, { ler, escrever, parar, 
 }
 
 /** Desfaz: volta cada funcionário à configuração de antes, um por vez, só se ainda estiver como a extensão deixou. */
-export async function desfazerNotificacoes(feitos, { ler, escrever, parar, pausaMs = 250 } = {}) {
+export async function desfazerNotificacoes(feitos, { ler, escrever, parar, onProgresso, pausaMs = 250 } = {}) {
   const res = { feitos: [], falhas: [], parou: '' };
-  for (const f of feitos.slice().reverse()) {
+  const lista = feitos.slice().reverse();
+  for (const [i, f] of lista.entries()) {
+    if (onProgresso) onProgresso({ feito: i, total: lista.length, ok: res.feitos.length });      // o da vez (a tela mostra quem está sendo desfeito)
     if (parar && parar()) { res.parou = 'pedido'; break; }
     let atual; try { const d = await ler(urlNotif(f.contato)); atual = (d && (d.data || d)) || {}; } catch (e) { res.falhas.push({ ...f, motivo: 'sem-config' }); continue; }
     if (!igual(atual, f.depois)) { res.falhas.push({ ...f, motivo: 'ja-no-padrao' }); continue; }
