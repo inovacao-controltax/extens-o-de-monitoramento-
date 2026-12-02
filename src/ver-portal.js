@@ -126,13 +126,15 @@ export function casaTexto(visivel, procurado) {
   return 0;
 }
 
+// 0.45.15: o nome e a pasta do arquivo vão junto, para achar a linha mesmo se o identificador não casar (leitura refeita)
+const extraVolta = (arq, pasta) => ({ ...(txt(arq, 200) ? { arq: txt(arq, 200) } : {}), ...(txt(pasta, 200) ? { pasta: txt(pasta, 200) } : {}) });
 /** Volta da camada para a extensão: a lista e a linha de onde a pessoa saiu (e se ela quer corrigir). */
 export function voltaDaUrl(search) {
   const q = new URLSearchParams(search || ''); const k = q.get('volta');
-  return TIPOS_VER.includes(k) ? { k, id: txt(q.get('linha') || '', 200), corrigir: q.get('corrigir') === '1' } : null;
+  return TIPOS_VER.includes(k) ? { k, id: txt(q.get('linha') || '', 200), corrigir: q.get('corrigir') === '1', ...extraVolta(q.get('arq'), q.get('pasta')) } : null;
 }
 export function voltaSegura(m) {
-  return m && TIPOS_VER.includes(m.k) ? { k: m.k, id: txt(m.id, 200), corrigir: m.corrigir === true } : null;
+  return m && TIPOS_VER.includes(m.k) ? { k: m.k, id: txt(m.id, 200), corrigir: m.corrigir === true, ...extraVolta(m.arq, m.pasta) } : null;
 }
 
 // ---- Rascunho do renomear (0.39.0; Josué, 30/11/2026: "corrigir e ver rascunho… a tela do Onvio com as modificações feitas, sem ter enviado") ----

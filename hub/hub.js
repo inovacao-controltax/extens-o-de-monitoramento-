@@ -142,7 +142,10 @@ async function verNoPortal(ch) {
 // Volta do Onvio para a mesma linha (e, com "Voltar e corrigir", a correção dela abre pedindo a confirmação de sempre).
 function irParaLinha(vt, tentativas = 0) {
   if (!vt || (vt.k !== 'envios' && !TABS[vt.k])) return;
-  const { k, id } = vt;
+  let { k, id } = vt;
+  // 0.45.15: o identificador pode não casar depois de uma leitura nova; o nome e a pasta do arquivo (que vieram junto) achar a linha do mesmo jeito
+  if (vt.arq && TABS[k] && !data(k).some(r => idLinha(k, r) === id)) { const r = data(k).find(x => (x.arquivo || x.pasta || x.nome) === vt.arq && (!vt.pasta || !x.pasta || x.pasta === vt.pasta)); if (r) { id = idLinha(k, r); vt = { ...vt, id }; } }
+  if (TABS[k] && !data(k).length && tentativas < 25) return setTimeout(() => irParaLinha(vt, tentativas + 1), 300);      // os dados ainda estão chegando
   if (k === 'notificacoes' && !nsnap && tentativas < 15) return setTimeout(() => irParaLinha(vt, tentativas + 1), 300);
   if (TABS[k]) {
     state.open[k] = true;

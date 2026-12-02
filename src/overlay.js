@@ -113,19 +113,21 @@
   // 0.45.14 (Josué 02/12/2026: "ainda não ta fazendo o que pedi"): quem conferiu o item no Onvio e volta à extensão pela bolinha, pelo ícone ou por Alt+Shift+O
   // (e não pelo botão Voltar da barra) também cai na mesma tela e no mesmo arquivo, com a confirmação do renomear aberta. Vale por 20 min e uma vez.
   let ultimoVer = null;
+  const pastaDe = a => { const l = (a.linhas || []).find(x => x[0] === 'Pasta'); return l ? l[1] : ''; };
+  const voltaDe = (a, corrigir) => ({ k: a.k, id: a.id, corrigir, arq: a.destaque || '', pasta: pastaDe(a) });
   function abrir(volta) {
     if (!vivo()) return avisarOrfao();
-    if (!volta && ultimoVer && Date.now() - ultimoVer.em < 20 * 60e3 && ultimoVer.id) volta = { k: ultimoVer.k, id: ultimoVer.id, corrigir: !!ultimoVer.rascunho };
+    if (!volta && ultimoVer && Date.now() - ultimoVer.em < 20 * 60e3 && ultimoVer.id) volta = { k: ultimoVer.k, id: ultimoVer.id, corrigir: !!ultimoVer.rascunho, arq: ultimoVer.arq || '', pasta: ultimoVer.pasta || '' };
     ultimoVer = null;
     esconderBarra();
     if (!frame) {
       frame = document.createElement('iframe');
       frame.title = 'Hub de Monitoramento do Portal';
       frame.allow = 'clipboard-write';      // "Copiar relatório" e "Copiar texto" funcionarem dentro do quadro
-      const q = volta ? `&volta=${encodeURIComponent(volta.k)}&linha=${encodeURIComponent(volta.id || '')}${volta.corrigir ? '&corrigir=1' : ''}` : '';
+      const q = volta ? `&volta=${encodeURIComponent(volta.k)}&linha=${encodeURIComponent(volta.id || '')}${volta.corrigir ? '&corrigir=1' : ''}${volta.arq ? '&arq=' + encodeURIComponent(volta.arq) : ''}${volta.pasta ? '&pasta=' + encodeURIComponent(volta.pasta) : ''}` : '';
       frame.src = chrome.runtime.getURL('hub/hub.html?camada=1' + q);
       v.appendChild(frame);
-    } else if (volta) { try { frame.contentWindow.postMessage({ tipo: 'controlmon-voltar', k: volta.k, id: volta.id || '', corrigir: !!volta.corrigir }, ORIGEM); } catch (e) { /* quadro recarregando */ } }
+    } else if (volta) { try { frame.contentWindow.postMessage({ tipo: 'controlmon-voltar', k: volta.k, id: volta.id || '', corrigir: !!volta.corrigir, arq: volta.arq || '', pasta: volta.pasta || '' }, ORIGEM); } catch (e) { /* quadro recarregando */ } }
     v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
     if (!vigia) vigia = setInterval(() => {      // o painel avisa que está vivo a cada 3 s; sem aviso (ou sem extensão) por muito tempo, mostra a saída
       if (v.hidden || !av.hidden) return;
@@ -418,7 +420,7 @@
       if (barra.telaPessoa) fecharTelaPessoa();          // "Cancelar" na tela do analista (nunca "Salvar")
       if (barra.telaRascunho) fecharRascunho();          // "Cancelar" no renomear do Onvio (nunca confirma)
       // 0.45.10 (Josué 02/12/2026): quem foi conferir o renomear no Onvio volta ao arquivo com a confirmação "Renomear?" já aberta, só falta apertar Renomear
-      abrir({ k: a.k, id: a.id, corrigir: acao === 'corrigir' || (acao === 'voltar' && !!a.rascunho) });
+      abrir(voltaDe(a, acao === 'corrigir' || (acao === 'voltar' && !!a.rascunho)));
     }));
     setTimeout(() => { const p = vp.querySelector('button.p') || vp.querySelector('[data-a="voltar"]'); try { p && p.focus({ preventScroll: true }); } catch (e) { /* sem foco */ } }, 50);
   }
@@ -922,7 +924,7 @@
     // 0.45.6 (Josué 02/12/2026: "voltou a sair da tela que eu tava"): em TODO pedido a extensão fica na frente, na tela em que a pessoa estava, até o Onvio de baixo
     // estar pronto; só então sai (liberarCobertura). Nada de sair antes de a tela do Onvio estar à mostra.
     origemCamada = alvo.origem || '';
-    ultimoVer = { k: alvo.k, id: alvo.id, rascunho: !!alvo.rascunho, em: Date.now() };
+    ultimoVer = { k: alvo.k, id: alvo.id, rascunho: !!alvo.rascunho, arq: alvo.destaque || '', pasta: pastaDe(alvo), em: Date.now() };
     if (alvo.ficar) { /* fica como está */ } else mostrarCobertura('Abrindo o Onvio…', true);
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
@@ -941,7 +943,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; ultimoVer = { k: a.k, id: a.id, rascunho: !!a.rascunho, em: Date.now() }; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; ultimoVer = { k: a.k, id: a.id, rascunho: !!a.rascunho, arq: a.destaque || '', pasta: pastaDe(a), em: Date.now() }; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
