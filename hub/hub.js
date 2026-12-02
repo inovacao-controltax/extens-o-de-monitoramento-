@@ -309,7 +309,7 @@ function falta(k) {
   if (k !== 'semEnvio' && k !== 'notificacoes') return null;
   if (!extrasProntos) return { txt: 'Carregando…' };
   if (k === 'notificacoes') {
-    if (!nsnap) return falhouLeitura(nestado) ? { txt: `Não deu para ler as notificações${nestado.msg ? ': ' + nestado.msg : ''}. Tenta de novo sozinho.`, falhou: true } : { txt: 'Lendo as notificações da equipe…' };
+    if (!nsnap) return falhouLeitura(nestado) ? { txt: `Não deu para ler as notificações${nestado.msg ? ': ' + motivoAmigavel(nestado.msg) : ''}. Tenta de novo sozinho.`, falhou: true } : { txt: 'Lendo as notificações da equipe…' };
     const m = nsnap.modelo;
     if (m && m.estado === 'sem-acesso') return { txt: `O Onvio não deixou ler as notificações de ${m.nome}, que é o padrão: troque o usuário modelo em Coleta do Onvio ou confira o acesso dele.`, falhou: true };
     if (!(m && m.estado === 'configurado' && m.campos)) return { txt: `Falta o padrão: abra as notificações de ${(m && m.nome) || cfg.notifModelo || 'usuário modelo'} no Onvio e clique em Salvar sem mudar nada.`, falhou: true };
@@ -574,6 +574,13 @@ function emDiaHtml() {
     ${avisos.length ? `<p class="note-txt">${avisos.map(esc).join(' ')}</p>` : ''}`;
 }
 // Sem a demanda do Hub não dá para saber quais treinadas estão "sem demanda" (essas não aparecem em "sem envio"): a pessoa precisa saber.
+// "HTTP 401" cru não diz o que fazer (0.43.11, Josué mandou a captura de Notificações com "Tentativas: … HTTP 401"): o Onvio recusou nos dois jeitos de ler,
+// quase sempre porque a sessão da aba do Onvio expirou.
+function motivoAmigavel(msg) {
+  const t = String(msg || '');
+  if (/HTTP 40[13]/.test(t) && !/HTTP (5\d\d)|falha de rede/.test(t)) return 'o Onvio recusou a leitura (401): a sessão da aba do Onvio provavelmente expirou. Atualize a aba do Onvio (F5), entre de novo se ele pedir, e a leitura recomeça sozinha';
+  return t;
+}
 function avisoDemandaHtml() {
   const mapa = demandaHub && demandaHub.mapa;
   if (!cfg || !cfg.trained.length || (mapa && Object.keys(mapa).length)) return '';
