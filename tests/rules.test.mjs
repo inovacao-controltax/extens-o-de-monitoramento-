@@ -122,3 +122,14 @@ test('treinamento: uso anterior ao treinamento não conta, e os dias vêm do tre
   assert.equal(semData.dias, 142, 'sem data de treinamento, todo uso vale');
   assert.equal(semData.desdeTreinoDias, null);
 });
+
+test('sem envio: treinada parada sem demanda no Hub não aparece; com demanda aparece; sem a conferência aparece marcada como não conferida', () => {
+  const t = [{ empresa: 'A', cnpj: '11222333000181', treinadoEm: '2026-09-01', demanda: ['Pessoal'] }];
+  const hoje = new Date('2026-12-02T12:00:00Z'), cfg = { diasSemEnvio: 30, carenciaTreinoDias: 30 };
+  const sem = checkSemEnvio([], t, cfg, hoje, {}, { '11222333': [] });
+  assert.equal(sem.length, 0);                                            // o Hub diz: nenhum setor com demanda
+  const com = checkSemEnvio([], t, cfg, hoje, {}, { '11222333': ['Pessoal', 'Fiscal'] });
+  assert.equal(com.length, 1); assert.equal(com[0].comDemanda, true); assert.deepEqual(com[0].setoresDemanda, ['Pessoal', 'Fiscal']);
+  const nada = checkSemEnvio([], t, cfg, hoje, {}, null);
+  assert.equal(nada.length, 1); assert.equal(nada[0].comDemanda, null);   // não conferida: aparece, e a tela diz que não foi conferida
+});
