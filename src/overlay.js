@@ -167,7 +167,7 @@
   // "Voltar e corrigir" volta à mesma linha e abre a correção dela, que continua pedindo a confirmação de sempre: daqui nada é escrito.
   // Procura/posicionamento na tela do Onvio sem travar a página (0.45.4, Josué 02/12/2026: "nenhuma travada"): cada rodada mede o próprio custo e a próxima só
   // vem depois de 6x esse tempo (uma tela pesada do Onvio é varrida devagar, uma leve continua a 4x por segundo); com a aba escondida, nem roda.
-  const leve = (fn, ms) => { let prox = 0; return setInterval(() => { if (document.hidden) return; const t0 = performance.now(); if (t0 < prox) return; try { fn(); } finally { const t1 = performance.now(); prox = t1 + (t1 - t0) * 6; } }, ms); };
+  const leve = (fn, ms, k = 6) => { let prox = 0; return setInterval(() => { if (document.hidden) return; const t0 = performance.now(); if (t0 < prox) return; try { fn(); } finally { const t1 = performance.now(); prox = t1 + (t1 - t0) * k; } }, ms); };
   let ver = null, barra = null, laco = null;      // barra = { alvo, el, t0, rolou }
   const escH = x => String(x ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const OLHO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -404,7 +404,7 @@
     if (indo) estadoBusca('', 'Abrindo no Onvio…');          // a página vai recarregar: procura só depois, na página nova
     else if (aviso) estadoBusca('no', aviso + (alvo.copiado ? ' O nome já está copiado: Ctrl+V na busca do Onvio.' : ''));
     else if (alvo.roteiro === 'notif') { if (ver.ehPortal(location.pathname)) roteiroNotif(alvo); else estadoBusca('', 'Abrindo o Portal do Cliente…'); }
-    else if (alvo.destaque) { procurar(); laco = leve(procurar, alvo.rascunho || alvo.padrao ? 250 : 500); }      // preparando: procura 4x por segundo
+    else if (alvo.destaque) { procurar(); laco = leve(procurar, 120, 2); }      // 0.45.8: procura ~8x por segundo (antes 2 a 4x), esperando só 2x o custo da própria varredura
     else estadoBusca('ok', alvo.copiado ? 'O nome já está copiado: Ctrl+V na busca do Onvio.' : 'Esta é a tela do item no Onvio.');
     vp.querySelectorAll('[data-a]').forEach(x => x.addEventListener('click', e => {
       if (!e.isTrusted) return;          // só o clique de verdade da pessoa
@@ -801,7 +801,7 @@
       barra.paginando = true;
       const d = barra.diagPag = { total: pag.total, ir: !!acharIrAPagina(), proxima: !!acharProxima(), trocou: 0, naoTrocou: 0, modo: acharProxima() ? 'seta' : 'ir' };
       const esperarPagina = async (n, antes) => {        // até 7,5 s: a paginação mostra a página n e a lista muda
-        for (let t = 0; t < 25 && ativo(); t++) { await esperaMs(300); const p = lerPaginacao(); if (p && p.atual === n && assinaturaTela() !== antes) return true; }
+        for (let t = 0; t < 75 && ativo(); t++) { await esperaMs(100); const p = lerPaginacao(); if (p && p.atual === n && assinaturaTela() !== antes) return true; }
         return false;
       };
       const pelaSeta = async n => {                         // "Primeira página" se precisa voltar; depois "Próxima página" até a n
@@ -823,11 +823,11 @@
         d.naoTrocou++; return false;
       };
       const olharPagina = async n => {                      // o nome exato nesta página (o parecido fica guardado para o fim)
-        for (let t = 0; t < 4 && ativo() && !barra.el; t++) {
+        for (let t = 0; t < 4 && ativo() && !barra.el; t++) {      // 0.45.8: 4 olhadas de 100 ms (antes 4 de 300 ms) por página
           const el = acharNaTela(alvo.destaque, true, 2);
           if (el) { barra.el = el; barra.pagina = n; barra.rolou = true; try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { /* sem rolagem */ } return; }
           if (!barra.parecida) { const q = acharNaTela(alvo.destaque, true, 1); if (q) barra.parecida = { pagina: n, texto: textoEl(q).slice(0, 60) }; }
-          await esperaMs(300);
+          await esperaMs(100);
         }
       };
       try {
@@ -836,7 +836,7 @@
           const n = ((pag.atual - 1 + i) % pag.total) + 1;
           estadoBusca('', `Procurando ${alvo.destaque} na página ${n} de ${pag.total}…`);
           if (!(await irPara(n))) { barra.diag = `não consegui ir à página ${n} (nem pela seta nem pelo "Ir a página")`; break; }
-          await esperaMs(400);                               // a lista termina de desenhar
+          await esperaMs(120);                               // a lista termina de desenhar (a olhada seguinte ainda repete 4x)
           await olharPagina(n);
         }
       } finally { if (barra) { barra.paginando = false; if (barra.el && !barra.pagina) barra.pagina = (lerPaginacao() || {}).atual || 0; } }

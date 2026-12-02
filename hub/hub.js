@@ -331,7 +331,7 @@ function recadosBase() {
   else if (nsnap.itens.length && nsnap.itens.every(u => u.estado === 'padrao')) out.push({ id: 'notifpadrao', titulo: 'Notificações: nenhum funcionário com configuração salva', texto: 'Nenhum funcionário teve a configuração alterada. No Onvio eles aparecem desmarcados: marque a opção em Coleta para listá-los.' });
   return out;
 }
-const state = { lim: {}, view: 'hoje', setor: 'Todos', open: Object.fromEntries(KEYS.map(k => [k, true])), dispensados: new Set() };
+const state = { lim: {}, view: (() => { try { const q = new URLSearchParams(location.search); const o = q.get('camada') === '1' && q.get('origem'); return o && (o === 'hoje' || o === 'envios' || TABS[o]) ? o : 'hoje'; } catch (e) { return 'hoje'; } })(), setor: 'Todos', open: Object.fromEntries(KEYS.map(k => [k, true])), dispensados: new Set() };
 const term = () => $('search').value.trim().toLowerCase();
 const data = k => R[k].filter(r => {
   const s = TABS[k].setores(r).filter(Boolean);
@@ -1269,8 +1269,11 @@ if (camada) {
   batida(); setInterval(batida, 3000);
   // onde termina o título e onde começam os setores: a camada centra o aviso de carregando nesse vão (Josué, 30/11/2026: "deixe ele no meio entre o nome e os setores")
   let cabPend = false, cabUlt = '';
+  let cabLiberado = false;      // 0.45.8: só avisa a camada depois do 1º desenho de verdade (antes, a cortina saía com o Hoje vazio)
+  window.__cabLiberar = () => { cabLiberado = true; cabUlt = ''; agendarCab(); };
   const postarCab = () => {
     cabPend = false;
+    if (!cabLiberado) return;
     try {
       const r = id => { const e = $(id); return e && !e.hidden ? e.getBoundingClientRect() : null; };
       const t = r('title'), sb = r('sub'), sg = r('seg');
@@ -1289,7 +1292,7 @@ if (camada) {
   window.addEventListener('message', e => { if (e.source === parent && e.origin === 'https://onvio.com.br' && e.data && e.data.tipo === 'controlmon-voltar') irParaLinha(voltaSegura(e.data)); });
 }
 Promise.all([loadConfig(), loadSnapshot(), loadSnapshotCompleto()]).then(([c, sn, comp]) => {
-  cfg = c; snap = sn; snapCompleto = comp || (sn && sn.fonte === 'onvio' && !sn.lendo && !sn.parcial ? sn : null); recompute(); setTimeout(() => { if (camada) { const o = new URLSearchParams(location.search).get('origem'); if (o && (o === 'hoje' || o === 'envios' || TABS[o])) state.view = o; } render(true); if (camada) irParaLinha(voltaDaUrl(location.search)); }, 300);
+  cfg = c; snap = sn; snapCompleto = comp || (sn && sn.fonte === 'onvio' && !sn.lendo && !sn.parcial ? sn : null); recompute(); setTimeout(() => { if (camada) { const o = new URLSearchParams(location.search).get('origem'); if (o && (o === 'hoje' || o === 'envios' || TABS[o])) state.view = o; } render(true); if (camada) { irParaLinha(voltaDaUrl(location.search)); if (window.__cabLiberar) window.__cabLiberar(); } }, 300);
 });
 
 // A leitura automática grava a coleta e o andamento no armazenamento: o painel acompanha sozinho, sem clique.
