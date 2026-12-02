@@ -13,11 +13,11 @@ import { rodarHistorico } from './historico-auto.js';
 
 export const CHAVE_ESTADO = 'monitor-coleta-estado', CHAVE_TRAVA = 'monitor-coleta-trava', CHAVE_CLIENTES = 'monitor-clientes';
 export const CHAVE_NOTIF = 'monitor-notificacoes';
-const PARALELO = 48;           // empresas lidas ao mesmo tempo (as chamadas de todas passam pelo limite geral abaixo)
+const PARALELO = 64;           // empresas lidas ao mesmo tempo (as chamadas de todas passam pelo limite geral abaixo)
 // chamadas ao Onvio ao mesmo tempo (motor 0.43.11): começa ALTO (16), sobe a cada 20 respostas boas até 24 e só cai por sinal claro do Onvio
 // (429/502/503/504 e falha de rede pela metade; lentidão extrema em 25%), nunca abaixo de 8. O controle anterior (começava em 6 e comparava com o melhor
 // tempo já visto) chegou a 2 numa leitura de 27 min; uma leitura que variava de 3 a 27 min era isso.
-const LIMITE_INICIAL = 16, LIMITE_MAXIMO = 24, LIMITE_MINIMO = 8;
+const LIMITE_INICIAL = 24, LIMITE_MAXIMO = 40, LIMITE_MINIMO = 8;     // 0.43.13: a leitura de 3 min 16 s ficou o tempo todo no teto de 24, sem nenhuma recusa do Onvio
 const pausa = ms => new Promise(r => setTimeout(r, ms));
 const st = () => chrome.storage.local;
 const idAba = Math.random().toString(36).slice(2);
@@ -97,23 +97,31 @@ function segurarAba(fn, nome = 'leitura') {
 }
 /** Leitura completa (ao vivo). */
 async function leituraCompleta(cfg, avisa) {
+  const tInicio = Date.now();
   const rotas = {};                                                            // quantas chamadas por rota (só nomes de rota sem ids, nunca dados)
   const aba = medidorDaAba();
   const { base, f, lim } = criarFetcher({ onChamada: c => { rotas[c.rota] = (rotas[c.rota] || 0) + 1; aba.chamada(); } });
   try { const perfil = perfilDaSessao(await f(API + 'security/v1/session-and-bindings')); if (perfil === 'cliente') { avisa({ estado: 'cliente', fimEm: Date.now(), msg: 'Acesso de cliente: não lê.' }); return; } } catch (e) { /* sessão é só informativa */ }
+  // em paralelo com a lista de empresas (0.43.13): a equipe do escritório e a leitura anterior não dependem dela (antes vinham uma depois da outra)
+  const equipeP = equipeSegura(f), anteriorP = loadSnapshotCompleto(); equipeP.catch(() => {}); anteriorP.catch(() => {});
   avisa({ estado: 'rodando', feito: 0, total: 0, msg: 'Lendo a lista de empresas…' });
   const { clientes, falhaCnd } = await listarClientes(f, { pausa, onLista: l => avisa({ estado: 'rodando', feito: 0, total: 0, msg: `Lendo a lista de empresas… ${l.lidos}${l.total ? ' de ' + l.total : ''}` }) });
   try { await st().set({ [CHAVE_CLIENTES]: { em: Date.now(), clientes: compactos(clientes) } }); } catch (e) { /* cache é só para a releitura rápida */ }
-  try {      // o padrão de pastas vem da empresa modelo (9999); falhar aqui não derruba a leitura (vale a lista das configurações)
-    const pm = await pastasDoModelo(f, clientes, cfg.empresaModelo || '9999');
-    if (pm.ok) await st().set({ [CHAVE_PASTAS_MODELO]: { em: Date.now(), codigo: pm.codigo, empresa: pm.empresa, nomes: pm.nomes } });
-  } catch (e) { if (e instanceof AuthError) throw e; }
+  // o padrão de pastas vem da empresa modelo (9999); falhar aqui não derruba a leitura (vale a lista das configurações). Roda JUNTO com a leitura das
+  // empresas (antes a leitura esperava essa) e só a sessão caída a interrompe, no fim.
+  const modeloP = (async () => {
+    try {
+      const pm = await pastasDoModelo(f, clientes, cfg.empresaModelo || '9999');
+      if (pm.ok) await st().set({ [CHAVE_PASTAS_MODELO]: { em: Date.now(), codigo: pm.codigo, empresa: pm.empresa, nomes: pm.nomes } });
+    } catch (e) { if (e instanceof AuthError) throw e; }
+  })();
+  modeloP.catch(() => {});
   const ativas = clientes.filter(c => !c.inativo && c.ids.length).length;
   const prioridade = new Set([...(cfg.trained || []).map(t => t.cnpj), ...raizesParaLer(cfg.trained)]);   // treinadas e seus outros estabelecimentos (mesma raiz) primeiro
-  const equipeIds = await equipeSegura(f);
+  const equipeIds = await equipeP;
   // incremental (0.43.7 e 0.43.8): com a última leitura confiável, as pastas que não mudaram vêm dela; senão, inteira (que renova a medição e,
   // com a leitura anterior em mãos, confere se a data do Onvio acompanhou tudo o que mudou)
-  const anterior = await loadSnapshotCompleto();
+  const anterior = await anteriorP;
   const plano = planoLeitura(anterior, { equipeIds });
   const baseInc = plano.modo === 'inteira' ? null : baseIncremental(anterior, plano);
   const inteira = plano.modo !== 'reusar', ca = (anterior && anterior.confere) || { iguais: 0, diferentes: 0 };
@@ -124,7 +132,7 @@ async function leituraCompleta(cfg, avisa) {
     datasInteira: !inteira || parcial ? (anterior && anterior.datasInteira) || null : (r.qualidade && r.qualidade.datasPastas) || null,
     // conferência: a da última inteira; as diferenças achadas pelas amostras das leituras que reaproveitam se somam (uma basta para a próxima ler tudo)
     confere: parcial ? ca : inteira ? (plano.modo === 'conferir' ? { ...r.qualidade.confere } : null) : { iguais: ca.iguais, diferentes: ca.diferentes + ((r.qualidade.confere || {}).diferentes || 0) } });
-  const t0 = Date.now();
+  const t0 = Date.now(), listaMs = t0 - tInicio;
   avisa({ estado: 'rodando', feito: 0, total: ativas, msg: `0 de ${ativas} empresas` });
   const andou = espacado(avisa, 700), bate = espacado(batida, 5000);
   let r; try { r = await coletar(f, clientes, { limite: 0, pausa, conhecidas: cfg.allowedFolders, descer: DEPARTAMENTOS_LIDOS, paralelo: PARALELO, rapido: true, prioridade, equipeIds, base: baseInc,
@@ -133,9 +141,10 @@ async function leituraCompleta(cfg, avisa) {
     cadaParcialMs: anterior && anterior.fonte === 'onvio' ? 60000 : 2500,
     onParcial: async p => { await saveSnapshot(montar(p, true)); } });
   } finally { andou.parar(); bate.parar(); }
+  await modeloP;                                  // sessão caída na leitura do padrão de pastas ainda interrompe, como antes
   const final = montar(r, !!r.qualidade.interrompida);
   const ms = Date.now() - t0, e = lim.estatisticas(), daAba = aba.fim();
-  final.desempenho = { ...daAba, ms, empresas: r.qualidade.lidas, falhas: r.qualidade.falhas, recuperadas: r.qualidade.recuperadas || 0, pastasVaziasPuladas: r.qualidade.pastasVaziasPuladas || 0, paginasPoupadas: r.qualidade.paginasPoupadas || 0, datasPastas: r.qualidade.datasPastas || null, leitura: plano.modo, reaproveitados: r.qualidade.reaproveitados || 0, confere: r.qualidade.confere || null, chamadas: e.chamadas, chamadasPorSegundo: ms ? Math.round(e.chamadas / (ms / 1000) * 10) / 10 : 0, latenciaMediaMs: e.latenciaMediaMs, limiteFinal: e.limiteFinal, limitePico: e.limitePico, limiteMedio: e.limiteMedio, motivosFalha: r.qualidade.motivosFalha || [], recuos: e.recuos, reducoesPorLentidao: e.reducoesPorLentidao, porRota: Object.fromEntries(Object.entries(rotas).sort((a, b) => b[1] - a[1]).slice(0, 6)) };
+  final.desempenho = { ...daAba, ms, empresas: r.qualidade.lidas, falhas: r.qualidade.falhas, recuperadas: r.qualidade.recuperadas || 0, pastasVaziasPuladas: r.qualidade.pastasVaziasPuladas || 0, paginasPoupadas: r.qualidade.paginasPoupadas || 0, datasPastas: r.qualidade.datasPastas || null, leitura: plano.modo, reaproveitados: r.qualidade.reaproveitados || 0, confere: r.qualidade.confere || null, chamadas: e.chamadas, chamadasPorSegundo: ms ? Math.round(e.chamadas / (ms / 1000) * 10) / 10 : 0, latenciaMediaMs: e.latenciaMediaMs, limiteFinal: e.limiteFinal, limitePico: e.limitePico, limiteMedio: e.limiteMedio, reducoesPorErro: e.reducoesPorErro || 0, motivosFalha: r.qualidade.motivosFalha || [], chamadasRepetidas: r.qualidade.chamadasRepetidas || 0, motivosRepetidas: r.qualidade.motivosRepetidas || [], fases: { listaMs, empresasMs: Math.max(0, ms - (r.qualidade.passadasMs || 0)), passadasMs: r.qualidade.passadasMs || 0 }, recuos: e.recuos, reducoesPorLentidao: e.reducoesPorLentidao, porRota: Object.fromEntries(Object.entries(rotas).sort((a, b) => b[1] - a[1]).slice(0, 6)) };
   await saveSnapshot(final);
   if (!final.parcial) await saveSnapshotCompleto(final);                 // só uma leitura que terminou vira o "último resultado completo"
   avisa({ estado: 'ok', fimEm: Date.now(), feito: r.qualidade.lidas, total: ativas, msg: `Leitura concluída: ${r.qualidade.lidas} empresas em ${duracao(ms)}` });
