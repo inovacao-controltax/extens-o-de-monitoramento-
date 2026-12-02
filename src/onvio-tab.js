@@ -1,7 +1,7 @@
 // Fetcher do Onvio pela aba que o usuário já abriu e logou (mesma sessão da página). SÓ GET, só rotas da lista fechada.
 // Nada de token ou cookie passa pela extensão: o fetch roda dentro da aba e devolve só o corpo da resposta.
 // Dois jeitos, o que funcionar fica: mundo da página (como a própria página) e mundo isolado da extensão (mesma origem).
-import { guardar, AuthError, fetcherComFallback } from './onvio-reader.js';
+import { guardar, AuthError, fetcherComFallback, documentoPermitido } from './onvio-reader.js';
 import { escritaPermitida } from './corrigir-escrita.js';
 import { lixeiraPermitida } from './excluir-pastas.js';
 import { notifPermitida } from './corrigir-notif.js';
@@ -70,3 +70,43 @@ export async function criarFetcher({ onChamada } = {}) {
   return g;
 }
 export const pausa = dorme;
+
+/**
+ * O conteúdo de um arquivo, para abrir DENTRO da extensão (0.45.0, "Ver aqui"). Só GET de um documento (documentoPermitido), de dentro da aba do Onvio, até 15 MB;
+ * volta o arquivo em base64 e o tipo. Se o Onvio devolver { downloadUrl } em vez do arquivo (como na folha do Control Onvio), segue só para um endereço do Onvio.
+ * Nada é guardado: quem chama mostra e solta.
+ */
+export const DOC_MAX = 15 * 1024 * 1024;
+export async function lerDocumento(pastaId, docId) {
+  const url = `https://onvio.com.br/api/storage/v1/Folders/${encodeURIComponent(pastaId)}/documents/${encodeURIComponent(docId)}`;
+  if (!documentoPermitido(url)) throw new Error('arquivo não permitido');
+  const tab = await abaOuAbrir();
+  if (visaoCliente(tab)) throw new AuthError('A aba do Onvio está na visão do cliente. Use o acesso do escritório.');
+  let v = null;
+  for (const mundo of ['MAIN', 'ISOLATED']) {
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id }, world: mundo, args: [url, DOC_MAX],
+      func: async (u, max) => {
+        try {
+          let r = await fetch(u, { credentials: 'include' }), ct = r.headers.get('content-type') || '';
+          if (r.ok && /json/i.test(ct)) {
+            const j = await r.json().catch(() => null), d = j && (j.downloadUrl || j.url);
+            if (!d || !/^https:\/\/([a-z0-9-]+\.)*onvio\.com\.br\//i.test(d)) return { status: 415, ct };
+            r = await fetch(d, { credentials: 'include' }); ct = r.headers.get('content-type') || '';
+          }
+          if (!r.ok) return { status: r.status, ct };
+          const b = new Uint8Array(await r.arrayBuffer());
+          if (b.length > max) return { status: 413, ct };
+          let t = ''; for (let i = 0; i < b.length; i += 0x8000) t += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
+          return { status: r.status, ct, b64: btoa(t) };
+        } catch (e) { return { status: 0, ct: '', erro: String(e).slice(0, 80) }; }
+      }
+    }).catch(e => [{ result: { status: 0, ct: '', erro: String(e && e.message || e).slice(0, 80) } }]);
+    v = (res && res.result) || { status: 0, ct: '' };
+    if (v.b64 || [401, 403, 404, 413].includes(v.status)) break;
+  }
+  if (v.b64 && /html/i.test(v.ct || '')) throw new AuthError('o Onvio devolveu uma página em vez do arquivo');
+  if (v.b64) return { b64: v.b64, ct: v.ct || '' };
+  if (v.status === 401 || v.status === 403) throw new AuthError('HTTP ' + v.status);
+  throw new Error(v.status === 413 ? 'arquivo maior que 15 MB' : v.status ? 'HTTP ' + v.status : 'falha de rede (' + (v.erro || 'sem resposta') + ')');
+}

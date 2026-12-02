@@ -1,13 +1,14 @@
 import { SAMPLE } from '../src/mock.js';
-import { loadConfig, saveConfig, formatCnpj, nomeDoGrupo, compilePattern } from '../src/config.js';
+import { loadConfig, saveConfig, formatCnpj, nomeDoGrupo, compilePattern, testFileName } from '../src/config.js';
 import { planoDeCorrecao, MOTIVOS_SEM_PROPOSTA, ORIGEM_COMPETENCIA } from '../src/corrigir-nomes.js';
 import { puxarTreinados, contatosDoHub, CHAVE_DEMANDA } from '../src/hub-treinados.js';
+import { arquivosDaPasta, conteudoDaPasta, ultimosEnviosCliente, diferencasNotif, tipoDoArquivo, tipoMime } from '../src/ver-aqui.js';
 import { montarAviso, linkZimbra, destinatarios } from '../src/aviso.js';
 import { analyze, checkNotificacoesOnvio, silenciadaAgora, statusEnvio, raizDoCnpj, demandaDe } from '../src/rules.js';
 import { renderConfig } from './config-view.js';
 import { renderColeta } from './coleta-view.js';
 import { loadSnapshot, loadSnapshotCompleto, snapshotEstavel, saveSnapshot, saveSnapshotCompleto } from '../src/snapshot.js';
-import { criarFetcher, criarEscritor } from '../src/onvio-tab.js';
+import { criarFetcher, criarEscritor, lerDocumento } from '../src/onvio-tab.js';
 import { corrigirNomes, desfazerNomes, MOTIVOS_FALHA } from '../src/corrigir-escrita.js';
 import { gruposExcluiveis, enviarPastasParaLixeira, liberadoComConteudo, MOTIVOS_PASTA } from '../src/excluir-pastas.js';
 import { confirmModal } from './config-view.js';
@@ -124,7 +125,8 @@ function alvoDe(k, r) {
   return { k, id, titulo: k === 'semEnvio' ? 'Treinado sem envio' : 'Último uso do portal', url: verEmpresaUrl(r.cnpj),
     linhas: [['Empresa', empresaCnpj(r)], ...(k === 'semEnvio' && r.demanda && r.demanda.length ? [['Demanda', r.demanda.join(', ')]] : []), ['Último envio', ultimo]], mudanca: '', destaque: '', acao: '', semUrl: SEM_URL_EMPRESA };
 }
-const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch, alvoDe(k, r)); return `<button type="button" class="btn btn-sm ver-portal icone" data-ver="${esc(ch)}" aria-label="Ver no portal" title="Ver no portal: mostra este item no Onvio, antes de qualquer alteração">${I.eye}</button>`; };
+const verLinhas = new Map();      // "lista:id" -> a linha (para o painel "Ver aqui")
+const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch, alvoDe(k, r)); verLinhas.set(ch, r); return `<button type="button" class="btn btn-sm ver-portal icone" data-ver="${esc(ch)}" aria-label="Ver aqui" title="Ver aqui: mostra o arquivo, a pasta ou os dados sem sair da extensão">${I.eye}</button>`; };
 async function verNoPortal(ch) {
   const a = verAlvos.get(ch); if (!a) return;
   if (corrigindo) return toast('Espere a correção em andamento terminar.', 'warn');
@@ -620,12 +622,13 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   const primeira = !soUm && primeiraCorrecao(), itens = (primeira ? prontas.slice(0, 1) : prontas.slice(0, MAX_NOMES));
   // cada arquivo com a empresa, o CNPJ e a pasta, para dar para achar no Onvio e conferir
   const amostra = itens.map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}${i.de === 'mes' || i.de === 'envio' ? `  (${ORIGEM_COMPETENCIA[i.de]})` : ''}`).join('\n\n');
-  // um arquivo só: "Corrigir e ver rascunho" (Josué, 30/11/2026): leva ao Onvio, com o renomear aberto e o nome novo digitado, sem gravar
-  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Corrigir e ver rascunho' : '', text: `${amostra}${prontas.length > itens.length ? `\n\nDepois desta rodada ainda ficam ${prontas.length - itens.length} para as próximas (de ${MAX_NOMES} em ${MAX_NOMES}).` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
-  if (okc === 'extra') {          // rascunho: o Onvio abre o renomear com o nome novo digitado; nada é gravado
+  // um arquivo só: "Ver o arquivo aqui" (0.45.0): abre o painel da extensão com o arquivo, a pasta e o nome novo, SEM levar a página do Onvio a outra tela
+  // (antes, "Corrigir e ver rascunho", de 30/11/2026, navegava o Onvio até o renomear aberto)
+  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Ver o arquivo aqui' : '', text: `${amostra}${prontas.length > itens.length ? `\n\nDepois desta rodada ainda ficam ${prontas.length - itens.length} para as próximas (de ${MAX_NOMES} em ${MAX_NOMES}).` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
+  if (okc === 'extra') {          // painel "Ver aqui" com o arquivo já aberto; nada é gravado
     const l = itens[0], ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
-    verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' });
-    return verNoPortal(ch);
+    verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' }); verLinhas.set(ch, l);
+    return verAqui(ch, { abrirArquivo: true });
   }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
@@ -824,8 +827,8 @@ async function corrigirNotifAgora(botao, soContato = null) {
   const amostra = itens.slice(0, 8).map(i => `${i.nome}\nDiferente: ${i.motivo}`).join('\n\n');
   // um funcionário só: "Ver no portal" na própria confirmação (Josué, 30/11/2026: "antes de enviar ter a opção de ver no portal, no qual já
   // abria a tela do analista mostrando as configurações de notificações"); a volta pelo quadro do Onvio reabre esta confirmação
-  const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver no portal' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
-  if (okc === 'extra') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); return verNoPortal(ch); }
+  const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver aqui' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
+  if (okc === 'extra') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); verLinhas.set(ch, itens[0]); return verAqui(ch); }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
@@ -979,19 +982,8 @@ function render(animar = false) {
   v.querySelectorAll('[data-env-classe]').forEach(e => e.addEventListener('click', () => { state.envClasse = e.dataset.envClasse; render(false); }));
   v.querySelectorAll('[data-env-trein]').forEach(e => e.addEventListener('click', () => { state.soTreinadas = e.dataset.envTrein === '1'; render(false); }));
   v.querySelectorAll('#exp').forEach(e => e.addEventListener('click', exportarCsv));
-  v.querySelectorAll('[data-lixeira]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.lixeira)));
-  v.querySelectorAll('[data-ver]').forEach(e => e.addEventListener('click', () => verNoPortal(e.dataset.ver)));
-  v.querySelectorAll('[data-corrigir-um]').forEach(e => e.addEventListener('click', () => corrigirNomesAgora(e, { docId: e.dataset.corrigirUm })));
-  v.querySelectorAll('[data-corrigir-manual]').forEach(e => e.addEventListener('click', () => corrigirManual(e, e.dataset.corrigirManual)));
-  v.querySelectorAll('[data-lixeira-um]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, false, e.dataset.lixeiraUm)));
-  v.querySelectorAll('[data-lixeira-um-conteudo]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, true, e.dataset.lixeiraUmConteudo)));
-  v.querySelectorAll('[data-ler-perm]').forEach(e => e.addEventListener('click', () => lerPermAgora(false)));
-  v.querySelectorAll('[data-perm-um]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e, e.dataset.permUm)));
-  v.querySelectorAll('[data-tirar-perm]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e)));
-  v.querySelectorAll('[data-devolver-perm]').forEach(e => e.addEventListener('click', devolverPermAgora));
-  v.querySelectorAll('[data-notif-um]').forEach(e => e.addEventListener('click', () => corrigirNotifAgora(e, e.dataset.notifUm)));
-  v.querySelectorAll('[data-corrigir-notif]').forEach(e => e.addEventListener('click', () => corrigirNotifAgora(e)));
-  v.querySelectorAll('[data-desfazer-notif]').forEach(e => e.addEventListener('click', desfazerNotifAgora));
+  v.querySelectorAll('[data-ver]').forEach(e => e.addEventListener('click', () => verAqui(e.dataset.ver)));
+  ligarAcoes(v);
   v.querySelectorAll('[data-hist-csv]').forEach(e => e.addEventListener('click', () => baixarHistoricoCsv(e.dataset.histCsv)));
   v.querySelectorAll('[data-lixeira-conteudo]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.lixeiraConteudo, true)));
   v.querySelectorAll('[data-lixeira-todas]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, null)));
@@ -1001,7 +993,118 @@ function render(animar = false) {
   v.querySelectorAll('[data-sil]').forEach(e => e.addEventListener('click', () => abrirSilenciar(e.dataset.sil)));
   v.querySelectorAll('[data-sil-ver]').forEach(e => e.addEventListener('click', abrirSilenciadas));
   v.querySelectorAll('[data-clear]').forEach(e => e.addEventListener('click', () => { $('search').value = ''; state.setor = 'Todos'; render(); }));
-  renderNav();
+  renderNav(); atualizarVerAqui();
+}
+// ---- Botões de ação de uma linha, ligados numa raiz (a lista ou o painel "Ver aqui"): os mesmos botões, os mesmos fluxos de confirmação ----
+function ligarAcoes(raiz) {
+  raiz.querySelectorAll('[data-lixeira]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.lixeira)));
+  raiz.querySelectorAll('[data-corrigir-um]').forEach(e => e.addEventListener('click', () => corrigirNomesAgora(e, { docId: e.dataset.corrigirUm })));
+  raiz.querySelectorAll('[data-corrigir-manual]').forEach(e => e.addEventListener('click', () => corrigirManual(e, e.dataset.corrigirManual)));
+  raiz.querySelectorAll('[data-lixeira-um]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, false, e.dataset.lixeiraUm)));
+  raiz.querySelectorAll('[data-lixeira-um-conteudo]').forEach(e => e.addEventListener('click', () => enviarParaLixeiraAgora(e, e.dataset.nome, true, e.dataset.lixeiraUmConteudo)));
+  raiz.querySelectorAll('[data-ler-perm]').forEach(e => e.addEventListener('click', () => lerPermAgora(false)));
+  raiz.querySelectorAll('[data-perm-um]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e, e.dataset.permUm)));
+  raiz.querySelectorAll('[data-tirar-perm]').forEach(e => e.addEventListener('click', () => tirarPermAgora(e)));
+  raiz.querySelectorAll('[data-devolver-perm]').forEach(e => e.addEventListener('click', devolverPermAgora));
+  raiz.querySelectorAll('[data-notif-um]').forEach(e => e.addEventListener('click', () => corrigirNotifAgora(e, e.dataset.notifUm)));
+  raiz.querySelectorAll('[data-corrigir-notif]').forEach(e => e.addEventListener('click', () => corrigirNotifAgora(e)));
+  raiz.querySelectorAll('[data-desfazer-notif]').forEach(e => e.addEventListener('click', desfazerNotifAgora));
+}
+
+// ---- "Ver aqui" (0.45.0; Josué, 02/12/2026: "quero que a movimentação da extensão seja igual ao Control Onvio… que navegam pelo Onvio e Portal do Cliente de forma
+// fluida, que nem é percebido, e sem precisar sair da extensão momento nenhum"): o olho da linha abre um painel DENTRO da extensão, sem levar a página do Onvio para
+// outra tela. Mostra o que já foi lido (instantâneo), lê o arquivo na hora se a pessoa pedir e traz os mesmos botões de correção. "Abrir no Onvio" continua lá, como saída
+// de propósito (a navegação antiga, com a barra do que vai mudar).
+const TIT_VER = { nomenclatura: 'Arquivo fora do padrão', pastas: 'Pasta fora da estrutura', notificacoes: 'Notificações fora do padrão', semEnvio: 'Treinado sem envio', envios: 'Uso do portal', permissoes: 'Permissão no Gestta' };
+let verAberto = null;      // { ch, k, blob }
+const fmtDia = iso => iso ? fmt(String(iso).slice(0, 10)) : '—';
+const linhaFato = (r1, r2) => `<div class="ver-fato"><span>${esc(r1)}</span><b>${r2}</b></div>`;
+function fecharVerAqui() {
+  const d = document.getElementById('verAqui'); if (d) d.remove();
+  if (verAberto && verAberto.blob) { try { URL.revokeObjectURL(verAberto.blob); } catch (e) { /* nada */ } }
+  verAberto = null; document.removeEventListener('keydown', escVerAqui); document.body.classList.remove('com-ver');
+}
+const escVerAqui = e => { if (e.key === 'Escape' && !document.querySelector('.modal-ov, dialog[open]')) fecharVerAqui(); };
+function conteudoVerAqui(k, r) {
+  const docs = (real() && real().docs) || [];
+  if (k === 'nomenclatura') {
+    const p = propostaNomes.get(r.docId), na = arquivosDaPasta(docs, r), raiz = !r.pastaTipo || r.pastaTipo === 'Folders';
+    const lista = na.itens.map(d => { const ruim = testFileName(cfg.filePattern, d.arquivo) === false; return `<li class="${d.docId === r.docId ? 'atual' : ''}"><span class="num">${esc(d.arquivo)}</span>${d.docId === r.docId ? ' <small>este</small>' : ruim ? ' <small class="ruim">fora do padrão</small>' : ''}<small class="muted">${esc(fmtDia(d.data))}</small></li>`; }).join('');
+    return `${linhaFato('Empresa', `${esc(r.empresa)} · ${esc(formatCnpj(r.cnpj))}`)}${linhaFato('Pasta', esc(r.pasta))}${linhaFato('Arquivo', `<span class="num">${esc(r.arquivo)}</span>`)}${linhaFato('Enviado', `${esc(fmtDia(r.data))} · ${r.origem === 'cliente' ? 'pelo cliente' : r.origem === 'escritorio' ? 'pelo escritório' : 'autor não identificado'}`)}
+      ${p ? linhaFato('Nome proposto', `<span class="num">${esc(p)}</span> <small class="muted">(${esc(ORIGEM_COMPETENCIA[origemNomes.get(r.docId)] || '')})</small>`) : linhaFato('Nome proposto', '<span class="muted">sem competência no nome, na pasta nem na data de envio: você digita</span>')}
+      <div class="ver-acoes">${acaoNome(r)}${raiz && r.pastaId && r.docId ? '<button type="button" class="btn btn-sm" data-ver-arquivo>Ver o arquivo aqui</button>' : '<span class="muted">Este arquivo está na raiz do departamento: para ver o conteúdo, use Abrir no Onvio.</span>'}</div>
+      <div class="ver-arq" id="verArq"></div>
+      <h3 class="sub-h">Na mesma pasta · ${na.total} arquivo${na.total === 1 ? '' : 's'}</h3>
+      <ul class="ver-lista">${lista || '<li class="muted">Nenhum arquivo lido nesta pasta.</li>'}</ul>${na.total > na.itens.length ? `<p class="note-txt">E mais ${na.total - na.itens.length}.</p>` : ''}`;
+  }
+  if (k === 'pastas') {
+    const c = conteudoDaPasta(docs, r);
+    const lista = c.itens.map(d => `<li><span class="num">${d.rel ? esc(d.rel) + '/' : ''}${esc(d.arquivo)}</span><small class="muted">${esc(fmtDia(d.data))}</small></li>`).join('');
+    return `${linhaFato('Empresa', `${esc(r.empresa)} · ${esc(formatCnpj(r.cnpj))}`)}${linhaFato('Pasta', esc(r.pasta))}${linhaFato('Conteúdo', esc(textoConteudoPasta(r)))}
+      <div class="ver-acoes">${acaoPasta(r)}</div>
+      <h3 class="sub-h">Dentro da pasta · ${c.total} arquivo${c.total === 1 ? '' : 's'}</h3>
+      <ul class="ver-lista">${lista || '<li class="muted">Nada lido dentro desta pasta (vazia, ou ainda não lida).</li>'}</ul>${c.total > c.itens.length ? `<p class="note-txt">E mais ${c.total - c.itens.length}.</p>` : ''}`;
+  }
+  if (k === 'notificacoes') {
+    const dif = r.situacao === 'difere' ? diferencasNotif(r, nsnap) : [], modelo = nsnap && nsnap.modelo && nsnap.modelo.nome;
+    const tab = dif.length ? `<table class="ver-tab"><thead><tr><th>Opção</th><th>Padrão${modelo ? ` (${esc(modelo)})` : ''}</th><th>Agora</th></tr></thead><tbody>${dif.map(d => `<tr><td>${esc(d.rotulo)}</td><td>${esc(d.padrao)}</td><td><b>${esc(d.agora)}</b></td></tr>`).join('')}</tbody></table>`
+      : '<p class="note-txt">Sem configuração salva: no Onvio ela aparece com o aviso de nova solicitação desmarcado.</p>';
+    return `${linhaFato('Funcionário', esc(r.nome))}${linhaFato('Diferente do padrão', esc(r.motivo || 'Aviso de tarefa nova desligado'))}<div class="ver-acoes">${acaoNotif(r)}</div><h3 class="sub-h">Opção por opção</h3>${tab}`;
+  }
+  if (k === 'permissoes') {
+    return `${linhaFato('Funcionário', esc(r.nome))}${linhaFato('Setor', esc(r.setor || '—'))}${linhaFato('Papel', esc(papelGestta(r.role)))}${linhaFato('Permissão', esc((gsnap && gsnap.permissao) || ''))}<div class="ver-acoes">${acaoPerm(r)}</div>
+      <p class="note-txt">Nenhum analista deve poder anexar documentos não reconhecidos. Administradores não entram nesta lista.</p>`;
+  }
+  // semEnvio e Últimos envios: a empresa
+  const ult = ultimosEnviosCliente(docs, r.cnpj), solic = ssnap && ssnap.porCnpj && ssnap.porCnpj[r.cnpj];
+  const lista = ult.itens.map(d => `<li><span class="num">${esc(d.arquivo)}</span><small class="muted">${esc(d.pasta)} · ${esc(fmtDia(d.data))}</small></li>`).join('');
+  const dem = r.comDemanda === true ? (r.setoresDemanda || []).map(sector).join('') : '<span class="muted">demanda não conferida</span>';
+  const ultimoUso = r.dias === null || r.dias === undefined ? 'nenhum registrado' : `há ${r.dias} dias (${esc(r.fonte || 'arquivo')})`;
+  return `${linhaFato('Empresa', `${esc(r.empresa)} · ${esc(formatCnpj(r.cnpj))}`)}${r.treinadoEm ? linhaFato('Treinada em', esc(fmt(r.treinadoEm))) : ''}${linhaFato('Demanda', dem)}${linhaFato('Último envio', ultimoUso)}${solic ? linhaFato('Última solicitação', esc(fmtDia(solic))) : ''}
+    ${k === 'semEnvio' ? `<div class="ver-acoes"><button type="button" class="btn btn-sm btn-acao" data-avisar="${esc(r.cnpj)}">Avisar</button><button type="button" class="btn btn-sm" data-sil="${esc(r.cnpj)}">Silenciar</button></div>` : ''}
+    <h3 class="sub-h">Últimos arquivos enviados pelo cliente · ${ult.total}</h3><ul class="ver-lista">${lista || '<li class="muted">Nenhum arquivo do cliente lido.</li>'}</ul>`;
+}
+function verAqui(ch, { abrirArquivo = false } = {}) {
+  const r = verLinhas.get(ch), a = verAlvos.get(ch); if (!r || !a) return;
+  const k = ch.split(':')[0];
+  fecharVerAqui();
+  const d = document.createElement('aside'); d.id = 'verAqui'; d.className = 'ver-aqui'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', TIT_VER[k] || 'Detalhe');
+  d.innerHTML = `<header class="ver-cab"><div><small>${esc(TIT_VER[k] || '')}</small><h2>${esc(r.empresa || r.nome || '')}</h2></div><div class="ver-top"><button type="button" class="btn btn-sm" data-ver-onvio title="Leva a página do Onvio até este item (você sai da extensão)">Abrir no Onvio ↗</button><button type="button" class="btn btn-sm ver-x" data-ver-fechar aria-label="Fechar">×</button></div></header><div class="ver-aviso" id="verAviso" hidden></div><div class="ver-corpo" id="verCorpo">${conteudoVerAqui(k, r)}</div>`;
+  document.body.appendChild(d); document.body.classList.add('com-ver');
+  verAberto = { ch, k, blob: '' };
+  document.addEventListener('keydown', escVerAqui);
+  d.querySelector('[data-ver-fechar]').addEventListener('click', fecharVerAqui);
+  d.querySelector('[data-ver-onvio]').addEventListener('click', () => verNoPortal(ch));
+  ligarAcoes(d);
+  d.querySelectorAll('[data-avisar]').forEach(e => e.addEventListener('click', () => abrirAviso(e.dataset.avisar)));
+  d.querySelectorAll('[data-sil]').forEach(e => e.addEventListener('click', () => abrirSilenciar(e.dataset.sil)));
+  const bt = d.querySelector('[data-ver-arquivo]'); if (bt) bt.addEventListener('click', () => abrirArquivoAqui(r));
+  if (abrirArquivo && bt) abrirArquivoAqui(r);
+}
+async function abrirArquivoAqui(r) {
+  const alvo = document.getElementById('verArq'); if (!alvo) return;
+  alvo.innerHTML = '<p class="note-txt">Lendo o arquivo no Onvio…</p>';
+  try {
+    const { b64, ct } = await lerDocumento(r.pastaId, r.docId);
+    if (!document.getElementById('verArq') || !verAberto) return;      // fechou enquanto lia
+    const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const tipo = tipoDoArquivo(ct, r.arquivo), blob = URL.createObjectURL(new Blob([bytes], { type: tipoMime(ct, r.arquivo, tipo) }));
+    if (verAberto.blob) { try { URL.revokeObjectURL(verAberto.blob); } catch (e) { /* nada */ } }
+    verAberto.blob = blob;
+    alvo.innerHTML = tipo === 'pdf' ? `<iframe class="ver-pdf" title="${esc(r.arquivo)}" src="${blob}#toolbar=1&navpanes=0"></iframe>`
+      : tipo === 'imagem' ? `<img class="ver-img" alt="${esc(r.arquivo)}" src="${blob}">`
+      : `<p class="note-txt">Este tipo de arquivo não abre aqui. <a href="${blob}" download="${esc(r.arquivo)}">Baixar o arquivo</a></p>`;
+  } catch (e) {
+    const alvo2 = document.getElementById('verArq'); if (!alvo2) return;
+    alvo2.innerHTML = `<p class="note-txt falhou">Não deu para abrir o arquivo aqui: ${esc(motivoAmigavel(String(e && e.message || e)))}.</p>`;
+  }
+}
+// Depois de uma correção a linha some da lista: o painel diz isso em vez de mostrar botões que já não valem.
+function atualizarVerAqui() {
+  if (!verAberto) return;
+  const k = verAberto.k, existe = verLinhas.has(verAberto.ch) && (k === 'envios' || data(k).some(x => `${k}:${idLinha(k, x)}` === verAberto.ch));
+  const av = document.getElementById('verAviso'); if (!av) return;
+  av.hidden = existe; if (!existe) { av.textContent = 'Este item já não está na lista: foi corrigido ou mudou na última leitura.'; document.querySelectorAll('#verAqui .ver-acoes button').forEach(b => { b.disabled = true; }); }
 }
 // Silenciar uma empresa em "Treinados sem envio": motivo e até quando (ou sem data). Vale só neste navegador; vencida a data, volta a ser acompanhada.
 async function salvarSilenciadas(lista) {
@@ -1097,7 +1200,7 @@ function abrirAlertas() {
   d.querySelector('#al-fecha').addEventListener('click', () => d.close());
   d.querySelector('#al-vistas').addEventListener('click', async () => { try { await chrome.storage.local.set({ [CHAVE_HIST]: marcarVistas(hist) }); } catch (e) { /* fora da extensão */ } hist = marcarVistas(hist); sino(); d.close(); toast('Marcadas como vistas'); });
 }
-function go(k) { state.view = k; render(true); window.scrollTo(0, 0); if (k === 'permissoes') lerPermAgora(true); }
+function go(k) { fecharVerAqui(); state.view = k; render(true); window.scrollTo(0, 0); if (k === 'permissoes') lerPermAgora(true); }
 
 $('search').addEventListener('input', () => { if (state.view !== 'config' && state.view !== 'coleta') render(); });
 $('cfgBtn').addEventListener('click', () => go('config'));
@@ -1145,7 +1248,7 @@ if (camada) {
   try { new ResizeObserver(agendarCab).observe(document.body); const mo = new MutationObserver(agendarCab); for (const id of ['title', 'sub', 'seg']) mo.observe($(id), { childList: true, characterData: true, subtree: true, attributes: true }); } catch (e) { /* sem observadores */ }
   agendarCab(); setTimeout(agendarCab, 600);
   $('fechar').addEventListener('click', fechar);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('overlay').classList.contains('open')) fechar(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('overlay').classList.contains('open') && !verAberto && !document.querySelector('dialog[open]')) fechar(); });
   // "Voltar à extensão" da barra do Onvio: só da página do Onvio que contém este quadro
   window.addEventListener('message', e => { if (e.source === parent && e.origin === 'https://onvio.com.br' && e.data && e.data.tipo === 'controlmon-voltar') irParaLinha(voltaSegura(e.data)); });
 }
