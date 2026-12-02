@@ -121,6 +121,7 @@ function alvoDe(k, r) {
       mudanca: tem ? `Ao corrigir, as opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}.` : '', destaque: r.nome, acao: tem ? 'Voltar e colocar no padrão' : '',
       semUrl: 'Ainda não sei o endereço da tela de notificações. No Onvio, abra Configurações › Notificações dos usuários do escritório e clique em um funcionário: a extensão aprende sozinha e, da próxima vez, vai direto.' };
   }
+  if (k === 'permissoes') return { k, id, titulo: 'Permissão no Gestta', url: '', linhas: [['Funcionário', r.nome]], mudanca: '', destaque: '', acao: '' };
   const ultimo = k === 'semEnvio' ? (r.dias === null ? (r.desdeTreinoDias != null ? `nenhum desde o treinamento (${fmt(r.treinadoEm)})` : 'nenhum registrado') : `há ${r.dias} dias (${r.fonte || 'arquivo'})`) : (r.data ? `${fmt(r.data)}, há ${r.dias} dias (${r.fonte || 'arquivo'})` : 'nenhum registrado');
   return { k, id, titulo: k === 'semEnvio' ? 'Treinado sem envio' : 'Último uso do portal', url: verEmpresaUrl(r.cnpj),
     linhas: [['Empresa', empresaCnpj(r)], ...(k === 'semEnvio' && r.demanda && r.demanda.length ? [['Demanda', r.demanda.join(', ')]] : []), ['Último envio', ultimo]], mudanca: '', destaque: '', acao: '', semUrl: SEM_URL_EMPRESA };
@@ -272,7 +273,7 @@ const TABS = {
   permissoes: { label: 'Anexar não reconhecidos', icon: I.shield, sev: 's-late', title: 'Funcionários que podem anexar documentos não reconhecidos',
     hint: 'Permissão do Gestta que nenhum analista deve ter', setores: r => String(r.setor || '').split(', ').filter(Boolean),
     cols: [['Funcionário'], ['Setor', 'col-sec'], ['Papel no Gestta'], ['Situação'], ['', 'r']],
-    row: r => [`<span class="emp">${esc(r.nome)}</span>`, esc(r.setor || '—'), esc(papelGestta(r.role)), badge('Pode anexar não reconhecidos', 's-late'), celulaAcoes(acaoPerm(r))],
+    row: r => [`<span class="emp">${esc(r.nome)}</span>`, esc(r.setor || '—'), esc(papelGestta(r.role)), badge('Pode anexar não reconhecidos', 's-late'), celulaAcoes(acaoPerm(r), botaoVer('permissoes', r))],
     step: r => [`Pode anexar documentos não reconhecidos · ${r.nome}`, 'No Gestta, tire a permissão do cadastro deste funcionário'] },
 };
 const KEYS = Object.keys(TABS);
@@ -965,7 +966,7 @@ function hojeHtml() {
     return `<button type="button" class="kpi ${sev}" data-go="${k}"><span class="kpi-l"><span class="kpi-ic">${TABS[k].icon}</span>${esc(TABS[k].label)}</span><b class="kpi-n">${fmtN(q)}</b><span class="kpi-s">${q ? esc(SUB[k]) : k === 'semEnvio' && !cfg.trained.length && hubConferiu() ? (doPortal100() ? 'nenhuma empresa 100% no Portal' : 'nenhuma empresa 100% treinada e com contatos') : k === 'semEnvio' && car ? `${car} em carência: treinada${car === 1 ? '' : 's'} há menos de ${CARENCIA()} dias` : 'tudo no padrão'}</span><span class="kpi-st"><i></i>${q ? SITUACAO[TABS[k].sev] || 'Atenção' : k === 'semEnvio' && car ? 'Em carência' : 'Em dia'}</span>${barra}</button>`;
   }).join('')}</div>`;
   const all = contaveis().flatMap(k => data(k).map(r => ({ k, r }))).sort((a, b) => (TABS[a.k].sev === 's-late' ? 0 : 1) - (TABS[b.k].sev === 's-late' ? 0 : 1));
-  const steps = all.slice(0, 5).map(({ k, r }) => { const [a, b] = TABS[k].step(r); return `<button type="button" class="step ${TABS[k].sev}" data-go="${k}"><i class="dot"></i><div><b>${esc(a)}</b><small>${esc(b)}</small></div>${I.right}</button>`; }).join('') || '<div class="empty"><b>Nada a acompanhar.</b></div>';
+  const steps = all.slice(0, 5).map(({ k, r }) => { const [a, b] = TABS[k].step(r); return `<div class="step-w"><button type="button" class="step ${TABS[k].sev}" data-go="${k}"><i class="dot"></i><div><b>${esc(a)}</b><small>${esc(b)}</small></div>${I.right}</button>${botaoVer(k, r)}</div>`; }).join('') || '<div class="empty"><b>Nada a acompanhar.</b></div>';
   const recados = recadosAtuais().filter(r => !state.dispensados.has(r.id));
   const notes = recados.length ? `<div class="card notes"><h2>${I.info} Recados</h2>${recados.map(r => `<div class="note"><div><b>${esc(r.titulo)}</b><p>${esc(r.texto)}</p></div><button type="button" data-dismiss="${r.id}" aria-label="Dispensar recado">${I.x}</button></div>`).join('')}</div>` : '';
   return `<div class="toolbar"><span class="grow muted">${n.toLocaleString('pt-BR')} pendências · ${Math.max(0, universo() - empresasComPend).toLocaleString('pt-BR')} de ${universo().toLocaleString('pt-BR')} empresas sem pendência · ${origem} ${hora()}</span><button class="btn" id="exp" type="button" title="Baixa as pendências que estão na tela (respeita busca e setor)">Exportar CSV</button></div>
