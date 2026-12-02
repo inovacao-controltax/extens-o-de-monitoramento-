@@ -363,3 +363,5 @@ body.com-ver .toast{right:calc(min(580px,94vw) + var(--sp-5));}
 .pn-ver .ver-arq:empty{display:none;}
 .ver-mods li{display:block;}
 .modal .ver-pdf{width:100%;height:32vh;border:1px solid var(--rule);border-radius:var(--r);}
+/* 0.45.2: o olho (Ver aqui) também nos próximos passos da tela Hoje */
+.step-w{display:flex;gap:var(--sp-2);align-items:flex-start;}.step-w .step{flex:1;min-width:0;}.step-w .ver-portal{margin-top:2px;}
