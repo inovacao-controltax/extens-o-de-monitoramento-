@@ -412,7 +412,8 @@
       if (acao === 'ficar') return esconderBarra();
       if (barra.telaPessoa) fecharTelaPessoa();          // "Cancelar" na tela do analista (nunca "Salvar")
       if (barra.telaRascunho) fecharRascunho();          // "Cancelar" no renomear do Onvio (nunca confirma)
-      abrir({ k: a.k, id: a.id, corrigir: acao === 'corrigir' });
+      // 0.45.10 (Josué 02/12/2026): quem foi conferir o renomear no Onvio volta ao arquivo com a confirmação "Renomear?" já aberta, só falta apertar Renomear
+      abrir({ k: a.k, id: a.id, corrigir: acao === 'corrigir' || (acao === 'voltar' && !!a.rascunho) });
     }));
     setTimeout(() => { const p = vp.querySelector('button.p') || vp.querySelector('[data-a="voltar"]'); try { p && p.focus({ preventScroll: true }); } catch (e) { /* sem foco */ } }, 50);
   }
