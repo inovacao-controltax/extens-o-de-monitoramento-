@@ -841,3 +841,18 @@ test('chamada com erro passageiro repete sozinha (3 tentativas) sem derrubar a e
   let k = 0; await assert.rejects(comRetentativa(async () => { k++; throw new AuthError('HTTP 401'); }, { espera: () => Promise.resolve() })('x'), AuthError); assert.equal(k, 1);
   let z = 0; await assert.rejects(comRetentativa(async () => { z++; throw new Error('HTTP 500'); }, { espera: () => Promise.resolve() })('x'), /500/); assert.equal(z, 3);
 });
+
+test('sessão recusada logo ao abrir a página: espera 4 s, 12 s e 30 s e tenta de novo; depois dos 90 s ou sem ser sessão, não repete', async () => {
+  const { comEsperaDeSessao } = await import('../src/auto-coleta.js');
+  const esperas = []; let t = 0; const dorme = ms => { esperas.push(ms); t += ms; return Promise.resolve(); };
+  let n = 0;
+  assert.equal(await comEsperaDeSessao(async () => { if (++n < 3) throw new AuthError('HTTP 401'); return 'ok'; }, { dorme, agora: () => t }), 'ok');
+  assert.deepEqual(esperas, [4000, 12000]);
+  let m = 0; esperas.length = 0; t = 0;
+  await assert.rejects(comEsperaDeSessao(async () => { m++; throw new AuthError('HTTP 401'); }, { dorme, agora: () => t }), AuthError);
+  assert.equal(m, 4); assert.deepEqual(esperas, [4000, 12000, 30000]);         // 3 esperas, 4 tentativas, e desiste
+  let k = 0; t = 0;
+  await assert.rejects(comEsperaDeSessao(async () => { k++; t += 120000; throw new AuthError('HTTP 401'); }, { dorme, agora: () => t }), AuthError);
+  assert.equal(k, 1);                                                          // falhou depois de 90 s de leitura: a sessão caiu de verdade
+  let z = 0; await assert.rejects(comEsperaDeSessao(async () => { z++; throw new Error('HTTP 500'); }, { dorme, agora: () => t }), /500/); assert.equal(z, 1);
+});

@@ -309,7 +309,7 @@ function falta(k) {
   if (k !== 'semEnvio' && k !== 'notificacoes') return null;
   if (!extrasProntos) return { txt: 'Carregando…' };
   if (k === 'notificacoes') {
-    if (!nsnap) return falhouLeitura(nestado) ? { txt: `Não deu para ler as notificações${nestado.msg ? ': ' + motivoAmigavel(nestado.msg) : ''}. Tenta de novo sozinho.`, falhou: true } : { txt: 'Lendo as notificações da equipe…' };
+    if (!nsnap) return falhouLeitura(nestado) ? { txt: `Não deu para ler as notificações${nestado.msg ? ': ' + motivoAmigavel(nestado.msg) : ''}${nestado.em ? ` (tentativa às ${new Date(nestado.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})` : ''}. Tenta de novo sozinho.`, falhou: true } : { txt: 'Lendo as notificações da equipe…' };
     const m = nsnap.modelo;
     if (m && m.estado === 'sem-acesso') return { txt: `O Onvio não deixou ler as notificações de ${m.nome}, que é o padrão: troque o usuário modelo em Coleta do Onvio ou confira o acesso dele.`, falhou: true };
     if (!(m && m.estado === 'configurado' && m.campos)) return { txt: `Falta o padrão: abra as notificações de ${(m && m.nome) || cfg.notifModelo || 'usuário modelo'} no Onvio e clique em Salvar sem mudar nada.`, falhou: true };
@@ -578,7 +578,7 @@ function emDiaHtml() {
 // quase sempre porque a sessão da aba do Onvio expirou.
 function motivoAmigavel(msg) {
   const t = String(msg || '');
-  if (/HTTP 40[13]/.test(t) && !/HTTP (5\d\d)|falha de rede/.test(t)) return 'o Onvio recusou a leitura (401): a sessão da aba do Onvio provavelmente expirou. Atualize a aba do Onvio (F5), entre de novo se ele pedir, e a leitura recomeça sozinha';
+  if (/HTTP 40[13]/.test(t) && !/HTTP (5\d\d)|falha de rede/.test(t)) return 'o Onvio recusou a leitura (401). A extensão repete sozinha a cada 90 s; se continuar, a sessão do Onvio pode ter expirado: entre de novo nele';
   return t;
 }
 function avisoDemandaHtml() {
