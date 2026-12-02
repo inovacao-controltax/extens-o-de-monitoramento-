@@ -131,7 +131,7 @@ const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch
 async function verNoPortal(ch) {
   const a = verAlvos.get(ch); if (!a) return;
   if (corrigindo) return toast('Espere a correção em andamento terminar.', 'warn');
-  const alvo = { ...a, ficar: true };      // a extensão fica na tela em que a pessoa está
+  const alvo = { ...a };
   if (alvo.k === 'notificacoes' && alvo.destaque) alvo.copiado = await copiarTexto(alvo.destaque);      // para colar na busca das notificações do Onvio
   const pai = (location.ancestorOrigins && location.ancestorOrigins[0]) || '';
   if (camada && pai === 'https://onvio.com.br') return parent.postMessage({ tipo: 'controlmon-ver', alvo }, pai);
