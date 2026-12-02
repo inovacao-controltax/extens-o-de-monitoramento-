@@ -41,10 +41,14 @@ export const rotulo = url => { try { return new URL(url).pathname.slice(5).repla
  *  - cai pela metade (mínimo `min`) em 429/502/503/504 e em falha de rede, e só volta a subir depois de respostas boas;
  *  - trava de segurança por lentidão EXTREMA: a mediana das últimas 40 respostas mais de 8 vezes o patamar (20% mais rápido das últimas 400) reduz
  *    em 25%, com pausa de 60 chamadas antes da próxima redução (nunca em cadeia).
+ *  - (0.43.13) trava por TAXA DE ERRO: 4 erros de servidor (500, resposta inválida...) nas últimas 50 chamadas reduzem em 25%, com pausa de 100 chamadas;
+ *    erro isolado, 404/400/412 e sessão não contam (são da pasta, não do ritmo).
  * `estatisticas()` devolve o que aconteceu (inclui o limite médio, para saber se o ritmo ficou estável).
  */
 export function limitado(fetcher, { max = 32, min = 2, inicio = 6 } = {}) {
-  let alvo = Math.min(inicio, max), ativos = 0, boas = 0, n = 0, pico = alvo, recuos = 0, lentos = 0, soma = 0, somaAlvo = 0, pausaReducao = 0;
+  let alvo = Math.min(inicio, max), ativos = 0, boas = 0, n = 0, pico = alvo, recuos = 0, lentos = 0, soma = 0, somaAlvo = 0, pausaReducao = 0, pausaErro = 0, porErro = 0;
+  const janela = []; let nErros = 0;        // últimas 50 chamadas: 1 = erro de servidor
+  const marcar = erro => { janela.push(erro ? 1 : 0); nErros += erro ? 1 : 0; if (janela.length > 50) nErros -= janela.shift(); if (pausaErro > 0) pausaErro--; };
   const anel = []; let pos = 0;
   const fila = [];
   const andar = () => { while (ativos < alvo && fila.length) { ativos++; fila.shift()(); } };
@@ -54,6 +58,7 @@ export function limitado(fetcher, { max = 32, min = 2, inicio = 6 } = {}) {
     n++; soma += ms; somaAlvo += alvo;
     if (anel.length < 400) anel.push(ms); else { anel[pos] = ms; pos = (pos + 1) % 400; }
     if (pausaReducao > 0) pausaReducao--;
+    marcar(false);
     if (n >= 100 && n % 20 === 0) {
       const recentes = anel.length < 400 ? anel.slice(-40) : [...anel.slice(pos), ...anel.slice(0, pos)].slice(-40);
       if (pausaReducao === 0 && alvo > min && percentil(recentes, 0.5) > 8 * percentil(anel, 0.2)) { alvo = Math.max(min, Math.floor(alvo * 0.75)); lentos++; boas = 0; pausaReducao = 60; }
@@ -66,7 +71,11 @@ export function limitado(fetcher, { max = 32, min = 2, inicio = 6 } = {}) {
       try { const r = await fetcher(url); boas++; medir(Date.now() - t0); ok(r); }
       catch (e) {
         const m = String(e && e.message || e);
-        if (/HTTP (429|502|503|504)|falha de rede/.test(m)) { alvo = Math.max(min, Math.floor(alvo / 2)); boas = 0; recuos++; }
+        if (/HTTP (429|502|503|504)|falha de rede/.test(m)) { alvo = Math.max(min, Math.floor(alvo / 2)); boas = 0; recuos++; marcar(false); }
+        else if (!(e instanceof AuthError) && !/HTTP (400|401|403|404|412)|leitura não permitida/.test(m)) {
+          marcar(true);
+          if (nErros >= 4 && pausaErro === 0 && alvo > min) { alvo = Math.max(min, Math.floor(alvo * 0.75)); porErro++; boas = 0; pausaErro = 100; }
+        } else marcar(false);
         erro(e);
       }
       finally { ativos--; andar(); }
@@ -74,7 +83,7 @@ export function limitado(fetcher, { max = 32, min = 2, inicio = 6 } = {}) {
     andar();
   });
   f.via = fetcher.via; f.alvo = () => alvo; f.ativos = () => ativos;
-  f.estatisticas = () => ({ chamadas: n, latenciaMediaMs: n ? Math.round(soma / n) : 0, limiteFinal: alvo, limitePico: pico, limiteMedio: n ? Math.round((somaAlvo / n) * 10) / 10 : alvo, recuos, reducoesPorLentidao: lentos });
+  f.estatisticas = () => ({ chamadas: n, latenciaMediaMs: n ? Math.round(soma / n) : 0, limiteFinal: alvo, limitePico: pico, limiteMedio: n ? Math.round((somaAlvo / n) * 10) / 10 : alvo, recuos, reducoesPorLentidao: lentos, reducoesPorErro: porErro });
   return f;
 }
 export const guardar = (fetcher, onChamada) => async url => {
@@ -425,12 +434,13 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
  * Sessão (401/403) e recusa da rota (400/404/412) não se repetem: outra tentativa não ajuda.
  */
 const NAO_REPETE_CHAMADA = /HTTP (400|404|412)|leitura não permitida/;
-export function comRetentativa(fetcher, { tentativas = 3, base = 250, espera = dorme } = {}) {
+export function comRetentativa(fetcher, { tentativas = 3, base = 250, espera = dorme, aoRepetir = null } = {}) {
   const f = async url => {
     for (let k = 1; ; k++) {
       try { return await fetcher(url); }
       catch (e) {
         if (e instanceof AuthError || k >= tentativas || NAO_REPETE_CHAMADA.test(String(e && e.message || ''))) throw e;
+        if (aoRepetir) aoRepetir(e);
         await espera(base * k * k);
       }
     }
@@ -446,7 +456,8 @@ const motivoCurto = e => String(e && e.message || e).replace(/[0-9a-f]{8}-[0-9a-
  * parar() => true interrompe. Erro de sessão (AuthError) interrompe tudo; falha numa empresa não derruba as outras.
  */
 export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgresso, parar, conhecidas, descer, paralelo = 1, prioridade, onParcial, cadaParcialMs = 2500, rapido = false, equipeIds, base = null, esperaTentativa = 250 } = {}) {
-  const brutoFetcher = fetcher; fetcher = comRetentativa(brutoFetcher, { base: esperaTentativa });      // as chamadas da leitura repetem sozinhas; a sessão (sessaoViva) usa o bruto
+  const brutoFetcher = fetcher; const repetidas = new Map(); let nRepetidas = 0;
+  fetcher = comRetentativa(brutoFetcher, { base: esperaTentativa, aoRepetir: e => { nRepetidas++; const m = motivoCurto(e); repetidas.set(m, (repetidas.get(m) || 0) + 1); } });      // as chamadas da leitura repetem sozinhas; a sessão (sessaoViva) usa o bruto
   let alvo = clientes.filter(c => !c.inativo && c.ids.length);
   const ehPrior = c => !!prioridade && (prioridade.has(c.cnpj) || prioridade.has(String(c.cnpj || '').slice(0, 8)));   // pelo CNPJ ou pela raiz (matriz e filiais)
   if (prioridade && prioridade.size) alvo = [...alvo.filter(ehPrior), ...alvo.filter(c => !ehPrior(c))];
@@ -493,7 +504,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   if (gravando) await gravando;      // o último parcial termina antes do resultado final (nunca grava por cima dele)
   // Confiabilidade: o que falhou é lido de novo no fim, em até 2 passadas (a 1ª com 6 empresas juntas; a 2ª, depois de 2,5 s de calma, com 3);
   // só o que falhar de novo conta como falha, com o motivo.
-  q.recuperadas = 0;
+  q.recuperadas = 0; const tPassadas = Date.now();
   for (const passada of [{ juntas: 6, calma: 0 }, { juntas: 3, calma: 2500 }]) {
     if (fatal || !falhadas.length || (parar && parar())) break;
     if (passada.calma && esperaTentativa > 0) await dorme(passada.calma);
@@ -513,6 +524,8 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
       }
     }));
   }
+  q.passadasMs = Date.now() - tPassadas; q.chamadasRepetidas = nRepetidas;
+  q.motivosRepetidas = [...repetidas].sort((x, y) => y[1] - x[1]).slice(0, 4).map(([motivo, n]) => ({ motivo, n }));
   { const por = new Map(); for (const m of ultimoErro.values()) por.set(m, (por.get(m) || 0) + 1); q.motivosFalha = [...por].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([motivo, n]) => ({ motivo, n })); }
   if (fatal) throw fatal;
   const aut = classificarAutores(docs, { equipeIds });

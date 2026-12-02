@@ -856,3 +856,20 @@ test('sessão recusada logo ao abrir a página: espera 4 s, 12 s e 30 s e tenta 
   assert.equal(k, 1);                                                          // falhou depois de 90 s de leitura: a sessão caiu de verdade
   let z = 0; await assert.rejects(comEsperaDeSessao(async () => { z++; throw new Error('HTTP 500'); }, { dorme, agora: () => t }), /500/); assert.equal(z, 1);
 });
+
+test('limitado: erro de servidor isolado não reduz; 4 em 50 chamadas reduzem em 25% (uma vez por pausa); 404 e sessão não contam', async () => {
+  let k = 0;
+  const isolado = limitado(async () => { k++; if (k % 40 === 0) throw new Error('HTTP 500'); await esp(1); return 1; }, { max: 40, min: 8, inicio: 24 });
+  await Promise.all(Array.from({ length: 400 }, () => isolado('x').catch(() => {})));
+  assert.equal(isolado.estatisticas().reducoesPorErro, 0, 'erro isolado reduziu');
+  let j = 0;
+  const rajada = limitado(async () => { j++; if (j >= 100 && j < 108) throw new Error('HTTP 500'); await esp(1); return 1; }, { max: 40, min: 8, inicio: 24 });
+  await Promise.all(Array.from({ length: 300 }, () => rajada('x').catch(() => {})));
+  const e = rajada.estatisticas();
+  assert.ok(e.reducoesPorErro >= 1, 'rajada não reduziu');
+  assert.ok(rajada.alvo() >= 8 && e.limitePico <= 40);
+  let h = 0;
+  const so404 = limitado(async () => { h++; if (h % 3 === 0) throw new Error('HTTP 404'); if (h % 7 === 0) throw new AuthError('HTTP 401'); await esp(1); return 1; }, { max: 40, min: 8, inicio: 24 });
+  await Promise.all(Array.from({ length: 300 }, () => so404('x').catch(() => {})));
+  assert.equal(so404.estatisticas().reducoesPorErro, 0);
+});
