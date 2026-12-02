@@ -13,6 +13,7 @@ export const textoDe = (k, r) => {
   if (k === 'nomenclatura') return `${quem}: ${r.arquivo}`;
   if (k === 'pastas') return `${quem}: pasta "${r.pasta}"`;
   if (k === 'semEnvio') return `${quem}: ${r.dias === null || r.dias === undefined ? 'nenhum envio registrado' : r.dias + ' dias sem envio'}`;
+  if (k === 'permissoes') return `${quem}: pode anexar documentos não reconhecidos`;
   if (k === 'notificacoes') return `${quem}: ${r.motivo || 'aviso de nova solicitação desligado'}`;
   return quem;
 };

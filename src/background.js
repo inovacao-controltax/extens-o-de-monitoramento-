@@ -1,6 +1,7 @@
 // Abre o hub POR CIMA do Onvio (camada) quando a guia de agora é do Onvio; fora dele, numa guia própria.
 import { leituraPermitida } from './onvio-reader.js';
 import { alvoSeguro, CHAVE_VER } from './ver-portal.js';
+import { ligarAvisos } from './avisos-sw.js';
 const HUB = 'hub/hub.html';
 const ehOnvio = url => { try { const u = new URL(url); return u.origin === 'https://onvio.com.br' && !/^\/clientcenter(\/|$)/i.test(u.pathname); } catch (e) { return false; } };
 
@@ -22,6 +23,9 @@ async function alternarNaGuia(tab) {
   }
 }
 async function guiaDeAgora() { const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true }); return t; }
+
+// Avisos do Chrome com o painel fechado (0.44.0): ouvintes ligados aqui, no topo, para existirem quando o service worker acorda.
+ligarAvisos({ abrir: abrirGuiaDoHub });
 
 chrome.action.onClicked.addListener(async tab => { try { await alternarNaGuia(tab); } catch (e) { console.error('abrir hub', e); } });
 chrome.commands.onCommand.addListener(async cmd => { if (cmd === 'alternar-camada') { try { await alternarNaGuia(await guiaDeAgora()); } catch (e) { console.error('atalho', e); } } });
