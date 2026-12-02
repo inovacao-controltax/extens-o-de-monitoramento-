@@ -131,7 +131,7 @@ const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch
 async function verNoPortal(ch) {
   const a = verAlvos.get(ch); if (!a) return;
   if (corrigindo) return toast('Espere a correção em andamento terminar.', 'warn');
-  const alvo = { ...a };
+  const alvo = { ...a, ficar: true };      // a extensão fica na tela em que a pessoa está
   if (alvo.k === 'notificacoes' && alvo.destaque) alvo.copiado = await copiarTexto(alvo.destaque);      // para colar na busca das notificações do Onvio
   const pai = (location.ancestorOrigins && location.ancestorOrigins[0]) || '';
   if (camada && pai === 'https://onvio.com.br') return parent.postMessage({ tipo: 'controlmon-ver', alvo }, pai);
@@ -209,7 +209,7 @@ function pedirNomeNovo(l, re) {
     ov.querySelector('[data-pn-onvio]').addEventListener('click', () => {      // a tela do Onvio por baixo vai até o arquivo; o que já foi digitado vai como rascunho
       const novo = ov.querySelector('#pn-nome').value.trim(), ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
       verAlvos.set(ch, { ...alvoDe('nomenclatura', l), ...(novo ? { rascunho: { atual: l.arquivo, novo }, acao: 'Voltar e corrigir' } : {}) }); verLinhas.set(ch, l);
-      done(null); verNoPortal(ch);
+      verNoPortal(ch);
     });
     ov.querySelector('[data-pn-ver]').addEventListener('click', async e => {      // tudo aqui dentro: a página do Onvio não sai do lugar
       e.currentTarget.disabled = true; ov.querySelector('#pn-mods').hidden = false;
@@ -1119,7 +1119,7 @@ function verAqui(ch, { abrirArquivo = false } = {}) {
   verAberto = { ch, k, blob: '' };
   document.addEventListener('keydown', escVerAqui);
   d.querySelector('[data-ver-fechar]').addEventListener('click', fecharVerAqui);
-  d.querySelector('[data-ver-onvio]').addEventListener('click', () => { fecharVerAqui(); verNoPortal(ch); });
+  d.querySelector('[data-ver-onvio]').addEventListener('click', () => verNoPortal(ch));
   ligarAcoes(d);
   d.querySelectorAll('[data-avisar]').forEach(e => e.addEventListener('click', () => abrirAviso(e.dataset.avisar)));
   d.querySelectorAll('[data-sil]').forEach(e => e.addEventListener('click', () => abrirSilenciar(e.dataset.sil)));

@@ -43,6 +43,8 @@
     /* colado nos setores, à esquerda deles (Josué, 30/11/2026: "ainda está tampando, chegue ele mais pra perto dos setores"): os setores ficam a ~1070 px do lado direito da tela, então o aviso termina 1080 px da direita, longe do título e do subtítulo; */
     #cv{pointer-events:auto;position:fixed;top:19px;right:1080px;width:30px;height:30px;display:grid;place-items:center;cursor:pointer;background:#101820;border:1px solid #3C659B;border-radius:50%;box-shadow:0 4px 14px rgba(16,24,32,.3)}
     /* tema claro (o do painel, guardado em monitor-tema; sem ele, o do sistema); as regras ficam DEPOIS das de #cv e valem mais (atributo) */
+    #cv{display:none!important}
+    #v:not([hidden]) ~ #vp,#v:not([hidden]) ~ #hl{display:none!important}
     #cv[data-t="light"]{background:#fff;color:#101820;border-color:#C9D3DC;box-shadow:0 4px 14px rgba(16,24,32,.18)}
     #cv[data-t="light"] .cvs{border-color:rgba(60,101,155,.25);border-top-color:#3C659B}
     #cv:focus-visible{outline:3px solid #8CC6EC;outline-offset:2px}
@@ -163,6 +165,9 @@
   // ---- "Ver no portal" (0.37.0) ----
   // A camada sai da frente, o Onvio daqui vai até o item (pelo endereço que o próprio Onvio dá) e esta barra diz o que vai mudar.
   // "Voltar e corrigir" volta à mesma linha e abre a correção dela, que continua pedindo a confirmação de sempre: daqui nada é escrito.
+  // Procura/posicionamento na tela do Onvio sem travar a página (0.45.4, Josué 02/12/2026: "nenhuma travada"): cada rodada mede o próprio custo e a próxima só
+  // vem depois de 6x esse tempo (uma tela pesada do Onvio é varrida devagar, uma leve continua a 4x por segundo); com a aba escondida, nem roda.
+  const leve = (fn, ms) => { let prox = 0; return setInterval(() => { if (document.hidden) return; const t0 = performance.now(); if (t0 < prox) return; try { fn(); } finally { const t1 = performance.now(); prox = t1 + (t1 - t0) * 6; } }, ms); };
   let ver = null, barra = null, laco = null;      // barra = { alvo, el, t0, rolou }
   const escH = x => String(x ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const OLHO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>';
@@ -397,7 +402,7 @@
     if (indo) estadoBusca('', 'Abrindo no Onvio…');          // a página vai recarregar: procura só depois, na página nova
     else if (aviso) estadoBusca('no', aviso + (alvo.copiado ? ' O nome já está copiado: Ctrl+V na busca do Onvio.' : ''));
     else if (alvo.roteiro === 'notif') { if (ver.ehPortal(location.pathname)) roteiroNotif(alvo); else estadoBusca('', 'Abrindo o Portal do Cliente…'); }
-    else if (alvo.destaque) { procurar(); laco = setInterval(procurar, alvo.rascunho || alvo.padrao ? 250 : 500); }      // preparando: procura 4x por segundo
+    else if (alvo.destaque) { procurar(); laco = leve(procurar, alvo.rascunho || alvo.padrao ? 250 : 500); }      // preparando: procura 4x por segundo
     else estadoBusca('ok', alvo.copiado ? 'O nome já está copiado: Ctrl+V na busca do Onvio.' : 'Esta é a tela do item no Onvio.');
     vp.querySelectorAll('[data-a]').forEach(x => x.addEventListener('click', e => {
       if (!e.isTrusted) return;          // só o clique de verdade da pessoa
@@ -499,14 +504,14 @@
     const a = barra.alvo, gen = barra.gen, ativo = () => !!barra && barra.alvo === a && barra.gen === gen;
     if (laco) { clearInterval(laco); laco = null; }
     const lapis = acharLapis(barra.el);
-    if (!lapis) { laco = setInterval(posicionar, 700); return estadoBusca('ok', `Em destaque${barra.pagina ? ` na página ${barra.pagina}` : ''}. Não achei o lápis de editar: clique nele para ver as notificações de ${a.destaque}.`); }
+    if (!lapis) { laco = leve(posicionar, 700); return estadoBusca('ok', `Em destaque${barra.pagina ? ` na página ${barra.pagina}` : ''}. Não achei o lápis de editar: clique nele para ver as notificações de ${a.destaque}.`); }
     estadoBusca('', `Achei ${a.destaque}${barra.pagina ? ` na página ${barra.pagina}` : ''}. Abrindo a tela de notificações…`);
     await esperaMs(400); if (!ativo()) return;
     clicarNavegacao(lapis);
     let titulo = null;
     for (let t = 0; t < 45 && ativo() && !titulo; t++) { await esperaMs(200); titulo = acharTituloPessoa(a.destaque); }
     if (!ativo()) return;
-    barra.telaPessoa = true; barra.el = titulo; posicionar(); laco = setInterval(posicionar, 700);
+    barra.telaPessoa = true; barra.el = titulo; posicionar(); laco = leve(posicionar, 700);
     if (a.padrao && titulo) { await esperaMs(300); if (!ativo()) return; barra.preparando = true; return mostrarNoPadrao(a); }
     estadoBusca('ok', titulo ? `Aberta a tela de notificações de ${a.destaque}, como está hoje no Onvio. Confira e volte para colocar no padrão.` : `Cliquei no lápis de ${a.destaque}. Confira a tela e volte para colocar no padrão.`);
   }
@@ -608,7 +613,7 @@
     barra.preparando = true; barra.rascunho = true;
     if (laco) { clearInterval(laco); laco = null; }
     const d = barra.diagRasc = { caixa: false, gerenciar: false, renomear: false, campo: false, itens: [] };
-    const falha = txt => { if (!barra) return; barra.preparando = false; laco = setInterval(posicionar, 700); estadoBusca('no', `${txt} Nada foi gravado. Faça o renomear à mão ou volte e corrija pela extensão.`); };
+    const falha = txt => { if (!barra) return; barra.preparando = false; laco = leve(posicionar, 700); estadoBusca('no', `${txt} Nada foi gravado. Faça o renomear à mão ou volte e corrija pela extensão.`); };
     estadoBusca('', 'Selecionando o arquivo na lista…');
     // a lista do Gestão se reordena depois de carregar, reaproveitando as linhas: espera o arquivo ficar no mesmo lugar (a mesma linha em
     // leituras seguidas), marca a caixa dele e CONFERE que a linha marcada ainda é a do arquivo; se a lista mexeu, desmarca e tenta de novo
@@ -711,7 +716,7 @@
     campo.focus(); Object.getOwnPropertyDescriptor(vv.HTMLInputElement.prototype, 'value').set.call(campo, novo);
     campo.dispatchEvent(new vv.Event('input', { bubbles: true, composed: true })); campo.dispatchEvent(new vv.Event('change', { bubbles: true }));
     limparMarcas(); marcar(campo); barra.telaRascunho = true; barra.preparando = false;
-    laco = setInterval(posicionar, 700); posicionar();
+    laco = leve(posicionar, 700); posicionar();
     estadoBusca('ok', `Rascunho pronto: o nome novo (${novo}) já está digitado na tela de renomear do Onvio, com contorno laranja. Nada foi gravado. Para gravar, confirme no próprio Onvio ou volte e corrija pela extensão.`);
   }
   // Voltar: cancela o renomear do Onvio (nunca confirma) e desmarca o arquivo que a camada marcou
@@ -785,7 +790,7 @@
     const gen = barra.gen = (barra.gen || 0) + 1, ativo = () => ativo0() && !!barra && barra.gen === gen;     // uma procura por vez
     if (laco) clearInterval(laco);
     Object.assign(barra, { t0: Date.now(), el: null, rolou: false, diag: '', pagina: 0, paginando: false, soExato: true, parecida: null });
-    procurar(); laco = setInterval(procurar, 250);
+    procurar(); laco = leve(procurar, 250);
     await ateMs(() => barra && barra.el, 2500, ativo);      // a grade termina de carregar (sai antes se já achou)
     if (!ativo() || barra.el) return;
     const pag = lerPaginacao();
@@ -841,7 +846,7 @@
         estadoBusca('', `Voltando à página ${pq.pagina}, a do nome mais parecido…`);
         barra.paginando = true; const foi = await irPara(pq.pagina); if (barra) barra.paginando = false;
         if (!ativo()) return;
-        if (foi) { Object.assign(barra, { t0: Date.now(), el: null, rolou: false, pagina: pq.pagina }); laco = setInterval(procurar, 700); procurar(); return; }
+        if (foi) { Object.assign(barra, { t0: Date.now(), el: null, rolou: false, pagina: pq.pagina }); laco = leve(procurar, 700); procurar(); return; }
         return estadoBusca('no', `Não achei exatamente ${alvo.destaque}. O mais parecido está na página ${pq.pagina}: "${pq.texto}". Confira antes de corrigir.`);
       }
       estadoBusca('no', `Não achei ${alvo.destaque} nas ${pag.total} páginas da lista. [${[barra.diag, parecidoNaTela(alvo.destaque)].filter(Boolean).join('; ')}]`);
@@ -905,7 +910,8 @@
     if (!ver) { try { ver = await import(chrome.runtime.getURL('src/ver-portal.js')); } catch (e) { return; } }
     const alvo = ver.alvoSeguro(bruto); if (!alvo) return;
     // com rascunho ou tela já no padrão, a extensão FICA aberta (com o aviso de carregando) e só sai quando a tela de baixo está pronta
-    if (alvo.padrao || alvo.rascunho) mostrarCobertura('Abrindo o Onvio…', true); else fechar();
+    // alvo.ficar (0.45.4): a extensão não sai da frente; o Onvio vai até o item por baixo e a barra aparece quando a pessoa fecha a extensão
+    if (alvo.ficar) { /* fica como está */ } else if (alvo.padrao || alvo.rascunho) mostrarCobertura('Abrindo o Onvio…', true); else fechar();
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
     // vai direto, sem perguntar (Josué, 27/11/2026: "nada ainda"): se uma leitura estava andando nesta aba, ela solta a vez ao sair e recomeça depois
@@ -923,7 +929,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { if (a.padrao || a.rascunho) mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { if (a.ficar) abrir({ k: a.k, id: a.id }); else if (a.padrao || a.rascunho) mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
