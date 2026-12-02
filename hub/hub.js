@@ -105,7 +105,8 @@ function alvoDe(k, r) {
   if (k === 'nomenclatura') {
     const p = propostaNomes.get(r.docId), tem = /data-corrigir-(um|manual)=/.test(acaoNome(r));
     return { k, id, titulo: 'Arquivo com nome fora do padrão', url: verPasta(r.pastaId), linhas: [['Empresa', empresaCnpj(r)], ['Pasta', r.pasta], ['Arquivo', r.arquivo]],
-      mudanca: p ? `Ao corrigir, vai ficar: ${p} (${ORIGEM_COMPETENCIA[origemNomes.get(r.docId)] || ''})` : tem ? 'Sem competência no nome, na pasta nem data de envio: ao corrigir, você digita a competência.' : '', destaque: r.arquivo, acao: tem ? 'Voltar e corrigir' : '', semUrl: SEM_URL_PASTA };
+      mudanca: p ? `Ao corrigir, vai ficar: ${p} (${ORIGEM_COMPETENCIA[origemNomes.get(r.docId)] || ''})` : tem ? 'Sem competência no nome, na pasta nem data de envio: ao corrigir, você digita a competência.' : '', destaque: r.arquivo, acao: tem ? 'Voltar e corrigir' : '', semUrl: SEM_URL_PASTA,
+      rascunho: p && r.docId && (!r.pastaTipo || r.pastaTipo === 'Folders') ? { atual: r.arquivo, novo: p } : null };      // com proposta, o Onvio já abre o renomear com o nome novo (nada é salvo)
   }
   if (k === 'pastas') {
     const tem = /data-lixeira-um(-conteudo)?=/.test(acaoPasta(r));
@@ -131,7 +132,7 @@ const botaoVer = (k, r) => { const ch = `${k}:${idLinha(k, r)}`; verAlvos.set(ch
 async function verNoPortal(ch) {
   const a = verAlvos.get(ch); if (!a) return;
   if (corrigindo) return toast('Espere a correção em andamento terminar.', 'warn');
-  const alvo = { ...a };
+  const alvo = { ...a, origem: state.view };      // a tela em que a pessoa está: a extensão volta nela se o Onvio recarregar
   if (alvo.k === 'notificacoes' && alvo.destaque) alvo.copiado = await copiarTexto(alvo.destaque);      // para colar na busca das notificações do Onvio
   const pai = (location.ancestorOrigins && location.ancestorOrigins[0]) || '';
   if (camada && pai === 'https://onvio.com.br') return parent.postMessage({ tipo: 'controlmon-ver', alvo }, pai);
@@ -208,7 +209,7 @@ function pedirNomeNovo(l, re) {
     let blobPn = '';
     ov.querySelector('[data-pn-onvio]').addEventListener('click', () => {      // a tela do Onvio por baixo vai até o arquivo; o que já foi digitado vai como rascunho
       const novo = ov.querySelector('#pn-nome').value.trim(), ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
-      verAlvos.set(ch, { ...alvoDe('nomenclatura', l), ...(novo ? { rascunho: { atual: l.arquivo, novo }, acao: 'Voltar e corrigir' } : {}) }); verLinhas.set(ch, l);
+      verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: novo || l.arquivo }, acao: 'Voltar e corrigir' }); verLinhas.set(ch, l);      // sem nome digitado, abre o renomear como está (nada é salvo)
       verNoPortal(ch);
     });
     ov.querySelector('[data-pn-ver]').addEventListener('click', async e => {      // tudo aqui dentro: a página do Onvio não sai do lugar
@@ -1288,7 +1289,7 @@ if (camada) {
   window.addEventListener('message', e => { if (e.source === parent && e.origin === 'https://onvio.com.br' && e.data && e.data.tipo === 'controlmon-voltar') irParaLinha(voltaSegura(e.data)); });
 }
 Promise.all([loadConfig(), loadSnapshot(), loadSnapshotCompleto()]).then(([c, sn, comp]) => {
-  cfg = c; snap = sn; snapCompleto = comp || (sn && sn.fonte === 'onvio' && !sn.lendo && !sn.parcial ? sn : null); recompute(); setTimeout(() => { render(true); if (camada) irParaLinha(voltaDaUrl(location.search)); }, 300);
+  cfg = c; snap = sn; snapCompleto = comp || (sn && sn.fonte === 'onvio' && !sn.lendo && !sn.parcial ? sn : null); recompute(); setTimeout(() => { if (camada) { const o = new URLSearchParams(location.search).get('origem'); if (o && (o === 'hoje' || o === 'envios' || TABS[o])) state.view = o; } render(true); if (camada) irParaLinha(voltaDaUrl(location.search)); }, 300);
 });
 
 // A leitura automática grava a coleta e o andamento no armazenamento: o painel acompanha sozinho, sem clique.

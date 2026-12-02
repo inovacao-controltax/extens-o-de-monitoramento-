@@ -91,7 +91,7 @@ export function alvoSeguro(a) {
   return { k: a.k, id: txt(a.id, 200), titulo: txt(a.titulo, 80), url: urlDoOnvio(a.url), linhas, mudanca: txt(a.mudanca, 240),
     destaque: txt(a.destaque, 200), acao: txt(a.acao, 40), semUrl: txt(a.semUrl, 240), copiado: a.copiado === true, roteiro: a.roteiro === 'notif' ? 'notif' : '',
     padrao: a.k === 'notificacoes' ? padraoSeguro(a.padrao) : null, modelo: txt(a.modelo, 80),
-    ficar: a.ficar === true,
+    ficar: a.ficar === true, origem: /^[a-zA-Z]{3,20}$/.test(String(a.origem || '')) ? String(a.origem) : '',
     rascunho: a.k === 'nomenclatura' && a.rascunho && txt(a.rascunho.novo, 200) ? { atual: txt(a.rascunho.atual, 200), novo: txt(a.rascunho.novo, 200) } : null };
 }
 
