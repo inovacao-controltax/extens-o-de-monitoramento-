@@ -202,10 +202,15 @@ function pedirNomeNovo(l, re) {
       <p style="white-space:pre-line">${esc(l.empresa)} (${esc(formatCnpj(l.cnpj))})\nPasta: ${esc(l.pasta)}\nNome atual: ${esc(l.arquivo)}</p>
       <div class="field"><label for="pn-comp">Competência (MM-AAAA)</label><input id="pn-comp" class="num" maxlength="7" placeholder="09-2026" autocomplete="off"></div>
       <div class="field"><label for="pn-nome">Nome novo</label><input id="pn-nome" autocomplete="off" spellcheck="false"><span class="hint" id="pn-msg">Digite a competência: o nome novo é montado sozinho e dá para ajustar.</span></div>
-      <div class="pn-ver"><button type="button" class="btn btn-sm" data-pn-ver ${l.pastaId && l.docId && (!l.pastaTipo || l.pastaTipo === 'Folders') ? '' : 'disabled title="Arquivo na raiz do departamento: não abre aqui"'}>Ver no Onvio</button><div id="pn-arq" class="ver-arq"></div><div id="pn-mods" hidden>${modificacoesHtml('nomenclatura', l)}</div></div>
+      <div class="pn-ver"><button type="button" class="btn btn-sm" data-pn-ver ${l.pastaId && l.docId && (!l.pastaTipo || l.pastaTipo === 'Folders') ? '' : 'disabled title="Arquivo na raiz do departamento: não abre aqui"'}>Ver o arquivo aqui</button> <button type="button" class="btn btn-sm" data-pn-onvio>Ver no Onvio</button><div id="pn-arq" class="ver-arq"></div><div id="pn-mods" hidden>${modificacoesHtml('nomenclatura', l)}</div></div>
       <div class="actions"><button class="btn" data-r="0" type="button">Cancelar</button><button class="btn btn-primary" data-r="1" type="button" disabled>Renomear</button></div></div>`;
     ov.classList.add('open');
     let blobPn = '';
+    ov.querySelector('[data-pn-onvio]').addEventListener('click', () => {      // a tela do Onvio por baixo vai até o arquivo; o que já foi digitado vai como rascunho
+      const novo = ov.querySelector('#pn-nome').value.trim(), ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
+      verAlvos.set(ch, { ...alvoDe('nomenclatura', l), ...(novo ? { rascunho: { atual: l.arquivo, novo }, acao: 'Voltar e corrigir' } : {}) }); verLinhas.set(ch, l);
+      done(null); verNoPortal(ch);
+    });
     ov.querySelector('[data-pn-ver]').addEventListener('click', async e => {      // tudo aqui dentro: a página do Onvio não sai do lugar
       e.currentTarget.disabled = true; ov.querySelector('#pn-mods').hidden = false;
       const b = await arquivoNoElemento(ov.querySelector('#pn-arq'), l); if (b) blobPn = b;
@@ -659,11 +664,16 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   const amostra = itens.map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}\n${i.arquivo}  →  ${i.novo}${i.de === 'mes' || i.de === 'envio' ? `  (${ORIGEM_COMPETENCIA[i.de]})` : ''}`).join('\n\n');
   // um arquivo só: "Ver o arquivo aqui" (0.45.0): abre o painel da extensão com o arquivo, a pasta e o nome novo, SEM levar a página do Onvio a outra tela
   // (antes, "Corrigir e ver rascunho", de 30/11/2026, navegava o Onvio até o renomear aberto)
-  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Ver o arquivo aqui' : '', text: `${amostra}${prontas.length > itens.length ? `\n\nDepois desta rodada ainda ficam ${prontas.length - itens.length} para as próximas (de ${MAX_NOMES} em ${MAX_NOMES}).` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
+  const okc = await confirmModal({ title: `Renomear ${itens.length} arquivo${itens.length === 1 ? '' : 's'} no Onvio?`, ok: 'Renomear', extra: itens.length === 1 ? 'Ver o arquivo aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${amostra}${prontas.length > itens.length ? `\n\nDepois desta rodada ainda ficam ${prontas.length - itens.length} para as próximas (de ${MAX_NOMES} em ${MAX_NOMES}).` : ''}\n\n${primeira ? 'Primeira vez: só este arquivo, para você conferir no Onvio antes de continuar.' : 'Um por vez, conferindo cada um antes. Nada é excluído nem movido.'} Dá para desfazer.` });
   if (okc === 'extra') {          // painel "Ver aqui" com o arquivo já aberto; nada é gravado
     const l = itens[0], ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
     verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' }); verLinhas.set(ch, l);
     return verAqui(ch, { abrirArquivo: true });
+  }
+  if (okc === 'extra2') {         // Ver no Onvio: a tela do Onvio por baixo vai até o arquivo, com o renomear já preenchido (nada é gravado)
+    const l = itens[0], ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
+    verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' }); verLinhas.set(ch, l);
+    return verNoPortal(ch);
   }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
@@ -862,8 +872,8 @@ async function corrigirNotifAgora(botao, soContato = null) {
   const amostra = itens.slice(0, 8).map(i => `${i.nome}\nDiferente: ${i.motivo}`).join('\n\n');
   // um funcionário só: "Ver no portal" na própria confirmação (Josué, 30/11/2026: "antes de enviar ter a opção de ver no portal, no qual já
   // abria a tela do analista mostrando as configurações de notificações"); a volta pelo quadro do Onvio reabre esta confirmação
-  const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver aqui' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
-  if (okc === 'extra') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); verLinhas.set(ch, itens[0]); return verAqui(ch); }
+  const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
+  if (okc === 'extra' || okc === 'extra2') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); verLinhas.set(ch, itens[0]); return okc === 'extra' ? verAqui(ch) : verNoPortal(ch); }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
@@ -1104,11 +1114,12 @@ function verAqui(ch, { abrirArquivo = false } = {}) {
   const k = ch.split(':')[0];
   fecharVerAqui();
   const d = document.createElement('aside'); d.id = 'verAqui'; d.className = 'ver-aqui'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', TIT_VER[k] || 'Detalhe');
-  d.innerHTML = `<header class="ver-cab"><div><small>${esc(TIT_VER[k] || '')}</small><h2>${esc(r.empresa || r.nome || '')}</h2></div><div class="ver-top"><button type="button" class="btn btn-sm ver-x" data-ver-fechar aria-label="Fechar">×</button></div></header><div class="ver-aviso" id="verAviso" hidden></div><div class="ver-corpo" id="verCorpo">${conteudoVerAqui(k, r)}${modificacoesHtml(k, r)}</div>`;
+  d.innerHTML = `<header class="ver-cab"><div><small>${esc(TIT_VER[k] || '')}</small><h2>${esc(r.empresa || r.nome || '')}</h2></div><div class="ver-top"><button type="button" class="btn btn-sm" data-ver-onvio title="A tela do Onvio, por baixo da extensão, vai até este item">Ver no Onvio</button><button type="button" class="btn btn-sm ver-x" data-ver-fechar aria-label="Fechar">×</button></div></header><div class="ver-aviso" id="verAviso" hidden></div><div class="ver-corpo" id="verCorpo">${conteudoVerAqui(k, r)}${modificacoesHtml(k, r)}</div>`;
   document.body.appendChild(d); document.body.classList.add('com-ver');
   verAberto = { ch, k, blob: '' };
   document.addEventListener('keydown', escVerAqui);
   d.querySelector('[data-ver-fechar]').addEventListener('click', fecharVerAqui);
+  d.querySelector('[data-ver-onvio]').addEventListener('click', () => { fecharVerAqui(); verNoPortal(ch); });
   ligarAcoes(d);
   d.querySelectorAll('[data-avisar]').forEach(e => e.addEventListener('click', () => abrirAviso(e.dataset.avisar)));
   d.querySelectorAll('[data-sil]').forEach(e => e.addEventListener('click', () => abrirSilenciar(e.dataset.sil)));
