@@ -60,3 +60,5 @@ Para a extensão aprender a ler essa tela: **Coleta do Onvio › Aprender chamad
 
 ## Clientes treinados direto do Hub
 Veja `docs/hub-ligacao.md`: em Configurações › Puxar do Control Hub, a extensão traz as empresas 100% treinadas e com contato.
+
+- **Sem tela vazia entre o preto e a tela certa, e busca mais rápida (0.45.8, Josué 02/12/2026: "fica preta, aparece o Hoje e depois a tela que eu estava"; "ele demora muito para achar o arquivo"):** o painel avisava a camada de que estava pronto logo ao nascer, antes de ler os dados; a cortina saía e aparecia o Hoje vazio por segundos. Agora ele já nasce na tela de origem (`?origem=`) e só avisa depois do 1º desenho de verdade (`__cabLiberar`). A busca do arquivo olha a tela ~8x por segundo (antes 2 a 4x), espera 100 ms (antes 300 ms) por olhada e pela troca de página, e 120 ms (antes 400 ms) depois de trocar.
