@@ -324,3 +324,9 @@ tr.linha-foco td{animation:linhaFoco 2.6s ease-out;}
 .btn.btn-perigo{background:transparent;color:var(--brand-red);border-color:color-mix(in srgb,var(--brand-red) 55%,transparent);font-weight:600;}
 .btn.btn-perigo:hover{background:color-mix(in srgb,var(--brand-red) 12%,transparent);border-color:var(--brand-red);}
 .sem-acao{font-size:var(--fs-meta);white-space:nowrap;cursor:help;}
+
+/* Avisos do Chrome (0.44.0): linhas de opção com a caixa ao lado do texto */
+.avl{display:flex;align-items:center;gap:8px;font-size:var(--fs-control);color:var(--ink);cursor:pointer;}
+.avl input[type=checkbox]{width:16px;height:16px;margin:0;flex:none;}
+.avl input.avn{width:56px;height:30px;padding:0 8px;font:var(--fs-control) var(--font-num);border:1px solid var(--rule-strong);border-radius:var(--r);background:var(--surface);color:var(--ink);}
+.avl select{height:30px;padding:0 8px;font:var(--fs-control) var(--font-body);border:1px solid var(--rule-strong);border-radius:var(--r);background:var(--surface);color:var(--ink);}

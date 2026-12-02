@@ -1,6 +1,7 @@
 import { discoverNames, discoverFolders } from '../src/discovery.js';
 import { trainedFromHub } from '../src/hub-sync.js';
 import { puxarTreinados, CHAVE_HUB_ESTADO } from '../src/hub-treinados.js';
+import { TIPOS_AVISO, avisosDe } from '../src/avisos.js';
 import { DEFAULT_CONFIG, SETORES, loadConfig, saveConfig, validateConfig, testFileName, parseTrained, mergeTrained, formatCnpj, gruposDoTexto, gruposParaTexto } from '../src/config.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -60,6 +61,16 @@ export async function renderConfig(root, { toast, onSaved }) {
         <span class="hint">Variáveis: {empresa}, {dias}, {ultima} (a data da última atividade) e {assinatura}.</span></div>
       <div class="field"><label for="msgassin">Assinatura</label><input id="msgassin" maxlength="80" autocomplete="off"></div>
       <div class="field"><label for="zimbra">Endereço do Zimbra</label><input id="zimbra" class="num" spellcheck="false" autocomplete="off" placeholder="https://mail.controltax.com.br/"></div></section>
+    <section class="card wide"><h2>Avisos do Chrome <span class="count" id="avest"></span></h2>
+      <p class="note-txt">Um aviso do Chrome quando algo <b>novo</b> aparece, mesmo com o painel fechado. Sem insistência: cada pendência avisa uma vez, no máximo um aviso por intervalo (o que chegar antes vai junto), só em dia útil e no horário abaixo. Ao ligar, o que já existe não vira aviso.</p>
+      <div class="row"><button class="btn btn-primary" id="avligar" type="button">Ligar os avisos</button><button class="btn" id="avteste" type="button">Enviar um aviso de teste</button></div>
+      <div id="avtipos" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:8px 24px;margin:12px 0"></div>
+      <div style="display:grid;gap:10px;margin-top:4px">
+        <label class="avl"><input type="checkbox" id="avhorario"> Só em dia útil, das <input id="avini" class="num avn" type="number" min="0" max="23"> às <input id="avfim" class="num avn" type="number" min="1" max="24"> h</label>
+        <label class="avl">No máximo um aviso a cada <select id="avint"><option value="30">30 min</option><option value="60">1 hora</option><option value="120">2 horas</option><option value="240">4 horas</option></select></label>
+        <label class="avl"><input type="checkbox" id="avresumo"> Resumo do dia, de manhã (as pendências que existem)</label>
+      </div>
+      <p class="note-txt" id="avmsg"></p></section>
     <section class="card wide"><h2>Descobrir o padrão</h2>
       <p class="note-txt">Cole nomes de arquivos de empresas bem organizadas, um por linha. Com a pasta na frente (Fiscal/2026/11/arquivo.pdf) também sugere as pastas.</p>
       <div class="field"><label for="disc">Nomes ou caminhos de arquivos</label>
@@ -135,6 +146,41 @@ export async function renderConfig(root, { toast, onSaved }) {
     if (await confirmModal({ title: 'Remover todos os clientes treinados?', text: `${draft.trained.length} cliente(s) saem da lista. A mudança só vale depois de clicar em Salvar configurações.`, ok: 'Remover todos', danger: true })) { draft.trained = []; trained(); refreshDirty(); }
   });
 
+  // Avisos do Chrome: tudo vale na hora (como o código do Hub), sem passar pelo "Salvar configurações". A permissão "notifications" é opcional e pedida no clique.
+  const avSalvar = async parte => { const cur = avisosDe(await loadConfig()); const novo = { ...cur, ...parte, tipos: { ...cur.tipos, ...(parte.tipos || {}) } }; const r = await hubSalvar({ avisos: novo }); return r; };
+  const avTemPermissao = async () => { try { return await chrome.permissions.contains({ permissions: ['notifications'] }); } catch (e) { return false; } };
+  const avDesenhar = async () => {
+    const a = avisosDe(await loadConfig()), tem = await avTemPermissao();
+    const ligado = a.ligado && tem;
+    $('#avest').innerHTML = ligado ? '<span class="badge s-ok">Ligados</span>' : '<span class="badge s-warn">Desligados</span>';
+    $('#avligar').textContent = ligado ? 'Desligar os avisos' : 'Ligar os avisos';
+    $('#avtipos').innerHTML = TIPOS_AVISO.map(([k, nome]) => `<label class="avl"><input type="checkbox" data-avtipo="${k}" ${a.tipos[k] ? 'checked' : ''}> ${esc(nome)}</label>`).join('');
+    $('#avtipos').querySelectorAll('[data-avtipo]').forEach(c => c.addEventListener('change', async e => { await avSalvar({ tipos: { [e.target.dataset.avtipo]: e.target.checked } }); }));
+    $('#avhorario').checked = a.soHorarioUtil; $('#avini').value = a.inicio; $('#avfim').value = a.fim; $('#avint').value = String(a.intervaloMin); $('#avresumo').checked = a.resumoDiario;
+    $('#avini').disabled = $('#avfim').disabled = !a.soHorarioUtil;
+    $('#avmsg').textContent = a.ligado && !tem ? 'A permissão de notificações do Chrome não está ativa: clique em Ligar os avisos e aceite.' : '';
+  };
+  $('#avligar').addEventListener('click', async () => {
+    const a = avisosDe(await loadConfig()), tem = await avTemPermissao();
+    if (a.ligado && tem) { await avSalvar({ ligado: false }); await avDesenhar(); return toast('Avisos desligados', 'ok'); }
+    let ok = tem;
+    if (!ok) { try { ok = await chrome.permissions.request({ permissions: ['notifications'] }); } catch (e) { ok = false; } }
+    if (!ok) return toast('O Chrome não liberou as notificações. Sem isso não há como avisar com o painel fechado.', 'warn');
+    await avSalvar({ ligado: true }); await avDesenhar(); toast('Avisos ligados: só o que aparecer daqui para frente', 'ok');
+  });
+  $('#avteste').addEventListener('click', async () => {
+    if (!(await avTemPermissao())) return toast('Ligue os avisos primeiro (o Chrome pede a permissão).', 'warn');
+    try { await chrome.notifications.create('hubmon-aviso-teste-' + Date.now(), { type: 'basic', iconUrl: chrome.runtime.getURL('icons/128.png'), title: 'Hub de Monitoramento: aviso de teste', message: 'Assim os avisos aparecem. Clique para abrir o painel.', priority: 0 }); toast('Aviso de teste enviado', 'ok'); }
+    catch (e) { toast('Não deu para enviar o aviso de teste.', 'warn'); }
+  });
+  $('#avhorario').addEventListener('change', async e => { await avSalvar({ soHorarioUtil: e.target.checked }); $('#avini').disabled = $('#avfim').disabled = !e.target.checked; });
+  const horaVale = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  $('#avini').addEventListener('change', async e => { const v = Number(e.target.value), f = Number($('#avfim').value); if (horaVale(v, 0, 23) && v < f) await avSalvar({ inicio: v }); else { toast('A hora de começar tem de ser menor que a de terminar.', 'warn'); avDesenhar(); } });
+  $('#avfim').addEventListener('change', async e => { const v = Number(e.target.value), i = Number($('#avini').value); if (horaVale(v, 1, 24) && v > i) await avSalvar({ fim: v }); else { toast('A hora de terminar tem de ser maior que a de começar.', 'warn'); avDesenhar(); } });
+  $('#avint').addEventListener('change', e => avSalvar({ intervaloMin: Number(e.target.value) }));
+  $('#avresumo').addEventListener('change', e => avSalvar({ resumoDiario: e.target.checked }));
+  avDesenhar();
+
   // Puxar do Control Hub: o código e a opção de atualizar sozinho valem na hora (não passam pelo "Salvar configurações").
   const hubSalvar = async parte => { const c = { ...(await loadConfig()), ...parte }; const r = await saveConfig(c); if (r.ok) { Object.assign(saved, parte); Object.assign(draft, parte); } return r.ok; };
   const hubEstado = e => {
@@ -157,7 +203,10 @@ export async function renderConfig(root, { toast, onSaved }) {
   try { chrome.storage.local.get(CHAVE_HUB_ESTADO).then(r => hubEstado(r[CHAVE_HUB_ESTADO] || null)); chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch[CHAVE_HUB_ESTADO]) { hubEstado(ch[CHAVE_HUB_ESTADO].newValue || null); if (ch[CHAVE_HUB_ESTADO].newValue && ch[CHAVE_HUB_ESTADO].newValue.ok) adotarLista(); } }); } catch (e) { /* fora da extensão */ }
   $('#restore').addEventListener('click', async () => {
     if (await confirmModal({ title: 'Restaurar o padrão?', text: 'Padrão de nome, pastas e dias voltam ao exemplo inicial. A lista de clientes treinados é mantida.', ok: 'Restaurar padrão' })) {
-      draft = { ...structuredClone(DEFAULT_CONFIG), trained: draft.trained }; fill(); toast('Padrão restaurado, falta salvar');
+      // só o que o texto promete (padrão de nome, pastas e dias): o código do Hub, os avisos, os grupos e a lista de treinados são mantidos (0.44.0)
+      const d = structuredClone(DEFAULT_CONFIG);
+      draft = { ...draft, filePattern: d.filePattern, allowedFolders: d.allowedFolders, pastasLixeiraComConteudo: d.pastasLixeiraComConteudo, diasSemEnvio: d.diasSemEnvio, carenciaTreinoDias: d.carenciaTreinoDias };
+      fill(); toast('Padrão restaurado, falta salvar');
     }
   });
   $('#save').addEventListener('click', async () => {

@@ -20,6 +20,7 @@ export const DEFAULT_CONFIG = {
   notifPadraoDesligado: true,   // funcionário SEM configuração salva (404) conta como desativado? Confirmado: no Onvio ele aparece com "nova Solicitação" desmarcada
   notifCampoEmail: '', notifCampoSistema: '',   // caminhos dos campos "nova Solicitação de Serviço" (vazio = detectar)
   hubCodigo: '',      // código de pareamento do Control Hub (o mesmo do Control Onvio): liga a extensão ao Hub para puxar os clientes treinados
+  avisos: {},         // avisos do Chrome com o painel fechado (0.44.0; padrões e regras em src/avisos.js: ligado, tipos, horário, intervalo, resumo diário)
   hubAuto: true,      // com o código e o Hub aberto numa aba, atualizar a lista de treinados sozinho a cada horasAuto
   silenciadas: [],    // empresas que não devem aparecer em "sem envio": [{ cnpj, ate: 'AAAA-MM-DD'|'' (sem data), motivo, em }]
   msgAviso: '',        // texto do aviso ao cliente sem uso do portal (vazio = o padrão de src/aviso.js); variáveis {empresa} {dias} {ultima} {assinatura}
