@@ -726,6 +726,8 @@ async function aplicarPastasNaLeitura(ids) {
     if (s.docs.length !== antes) await salvar(s);
   }
 }
+// 0.45.11 (Josué 02/12/2026: "a função ver onvio em todas as abas com os mesmos funcionamentos"): Ver aqui / Ver no Onvio também nas confirmações de pasta e de permissão
+function verDaConfirmacao(k, linha, modo) { if (!linha) return; const ch = `${k}:${idLinha(k, linha)}`; verAlvos.set(ch, alvoDe(k, linha)); verLinhas.set(ch, linha); return modo === 'extra' ? verAqui(ch) : verNoPortal(ch); }
 async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = null) {      // nome nulo = todas as vazias; conteudo = as COM conteúdo de um nome liberado; soPasta = só a pasta da linha
   if (corrigindo) { if (soPasta) return toast('Espere a correção em andamento terminar.', 'warn'); corrigindo.parar = true; botao.textContent = 'Parando…'; return; }
   const liberada = liberadoComConteudo(nome, cfg.pastasLixeiraComConteudo);
@@ -737,7 +739,8 @@ async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = n
   const resumo = nome === null && !primeira ? gs.map(x => `${x.nome}: ${x.itens.length}`).join('\n') + '\n\n' : '';
   const amostra = resumo + itens.slice(0, 8).map(i => `${i.empresa} (${formatCnpj(i.cnpj)})\nPasta: ${i.pasta}`).join('\n\n');
   const aviso = conteudo ? `ATENÇÃO: ${soPasta ? 'esta pasta TEM ARQUIVOS DENTRO' : 'estas pastas TÊM ARQUIVOS DENTRO'}. ${soPasta ? 'Ela e tudo que está nela vão' : 'Elas e tudo que está nelas vão'} para a lixeira do Onvio (dá para restaurar de lá). ${liberada ? `Você liberou a pasta "${nome}".` : `A pasta "${nome}" não está na sua lista de liberadas: confira os arquivos no Onvio (Ver no portal) antes de confirmar.`}\n\n` : '';
-  const okc = await confirmModal({ title: `Enviar ${itens.length} pasta${itens.length === 1 ? '' : 's'} ${conteudo ? '"' + nome + '" COM CONTEÚDO' : nome === null ? 'vazia' + (itens.length === 1 ? '' : 's') : '"' + nome + '"'} para a lixeira do Onvio?`, ok: 'Enviar para a lixeira', danger: true, text: `${aviso}${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só esta pasta, para você conferir no Onvio antes de continuar. ' : ''}${conteudo ? 'Uma por vez, conferindo cada uma antes.' : 'Só pastas vazias, uma por vez, conferindo cada uma antes.'} Vão para a lixeira do Onvio e dá para restaurar de lá.` });
+  const okc = await confirmModal({ title: `Enviar ${itens.length} pasta${itens.length === 1 ? '' : 's'} ${conteudo ? '"' + nome + '" COM CONTEÚDO' : nome === null ? 'vazia' + (itens.length === 1 ? '' : 's') : '"' + nome + '"'} para a lixeira do Onvio?`, ok: 'Enviar para a lixeira', danger: true, extra: itens.length === 1 ? 'Ver aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${aviso}${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só esta pasta, para você conferir no Onvio antes de continuar. ' : ''}${conteudo ? 'Uma por vez, conferindo cada uma antes.' : 'Só pastas vazias, uma por vez, conferindo cada uma antes.'} Vão para a lixeira do Onvio e dá para restaurar de lá.` });
+  if (okc === 'extra' || okc === 'extra2') return verDaConfirmacao('pastas', data('pastas').find(r => r.pastaId === itens[0].pastaId) || itens[0], okc);
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
@@ -816,8 +819,9 @@ async function tirarPermAgora(botao, soId = null) {
   const todas = data('permissoes').filter(r => r.id && (!soId || r.id === soId)); if (!todas.length) return;
   const primeira = !soId && primeiraPerm(), itens = primeira ? todas.slice(0, 1) : todas.slice(0, MAX_RODADA);
   const nomes = itens.slice(0, 10).map(i => `${i.nome} (${papelGestta(i.role)}${i.setor ? ' · ' + i.setor : ''})`).join('\n');
-  const okc = await confirmModal({ title: `Tirar a permissão de ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no Gestta?`, ok: 'Tirar a permissão',
+  const okc = await confirmModal({ title: `Tirar a permissão de ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no Gestta?`, ok: 'Tirar a permissão', extra: itens.length === 1 ? 'Ver aqui' : '',
     text: `Permissão que sai: ${codigo}${gsnap.permissaoConfigurada ? '' : ' (achada pelo nome: confira se é a de anexar documentos não reconhecidos)'}\n\n${nomes}${itens.length > 10 ? `\n… e mais ${itens.length - 10}` : ''}\n\n${primeira ? 'Primeira vez: só este, para você conferir no Gestta antes de continuar. ' : ''}Um por vez, conferindo o cadastro antes; as outras permissões não mudam. Dá para devolver.` });
+  if (okc === 'extra') return verDaConfirmacao('permissoes', data('permissoes').find(r => r.id === itens[0].id) || itens[0], okc);
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
