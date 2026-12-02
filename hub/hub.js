@@ -150,13 +150,23 @@ function irParaLinha(vt, tentativas = 0) {
     if (idx < 0 && (term() || state.setor !== 'Todos')) { $('search').value = ''; state.setor = 'Todos'; idx = data(k).findIndex(r => idLinha(k, r) === id); }
     if (idx >= (state.lim[k] || LIM)) state.lim[k] = idx + 1;
   }
-  state.view = k; render(true);
+  state.view = k; voltaAlvo = { k, id, t0: Date.now(), ate: Date.now() + 12000 }; render(true);
   requestAnimationFrame(() => focarLinha(vt, true));
+}
+// 0.45.13 (Josué 02/12/2026: "não ta abrindo no arquivo que eu selecionei"): com a leitura ao vivo andando, os redesenhos seguintes devolviam a rolagem
+// para o alto e a linha se mexia na lista. Depois de voltar do Onvio, a linha do arquivo é recentrada a cada redesenho por 12 s, até a pessoa rolar ou clicar.
+let voltaAlvo = null;
+function reaplicarVolta() {
+  const a = voltaAlvo; if (!a) return;
+  if (Date.now() > a.ate || mexeuEm > a.t0) { voltaAlvo = null; return; }
+  const btn = [...$('view').querySelectorAll('[data-ver]')].find(x => x.dataset.ver === `${a.k}:${a.id}`), tr = btn && btn.closest('tr'); if (!tr) return;
+  const r = tr.getBoundingClientRect(); if (r.top < 60 || r.bottom > innerHeight - 60) tr.scrollIntoView({ block: 'center' });
 }
 function focarLinha({ k, id, corrigir }, tentar) {
   const btn = [...$('view').querySelectorAll('[data-ver]')].find(x => x.dataset.ver === `${k}:${id}`), tr = btn && btn.closest('tr');
   if (!tr) {
     if (tentar && k === 'envios') { state.lim.envios = 100000; render(false); return requestAnimationFrame(() => focarLinha({ k, id, corrigir }, false)); }
+    if ((tentar === true || tentar > 0) && Date.now() < ((voltaAlvo && voltaAlvo.ate) || 0)) { const n = tentar === true ? 20 : tentar - 1; return n > 0 ? void setTimeout(() => focarLinha({ k, id, corrigir }, n), 400) : toast('Essa linha não está mais na lista: já foi resolvida ou a leitura mudou.', 'warn'); }      // 0.45.13: a leitura ainda chegando: espera a linha aparecer
     return toast('Essa linha não está mais na lista: já foi resolvida ou a leitura mudou.', 'warn');
   }
   tr.scrollIntoView({ block: 'center' }); tr.classList.remove('linha-foco'); void tr.offsetWidth; tr.classList.add('linha-foco');
@@ -1019,6 +1029,7 @@ function render(animar = false) {
   htmlAnt = html; vistaAnt = state.view;
   $('view').innerHTML = `<div class="${animar ? 'reveal' : ''}">${html}</div>`;
   if (!animar) { window.scrollTo(0, y); voltarTela(guardado); }
+  reaplicarVolta();
   const v = $('view');
   v.querySelectorAll('[data-mais]').forEach(e => e.addEventListener('click', () => { state.lim[e.dataset.mais] = (state.lim[e.dataset.mais] || LIM) + LIM; render(false); }));
   v.querySelectorAll('[data-go]').forEach(e => e.addEventListener('click', () => go(e.dataset.go)));
