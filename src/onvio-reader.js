@@ -20,6 +20,8 @@ const PERMITIDAS = [
   /^storage\/v1\/projects\/[^/]+$/i,                                       // conferência antes de enviar uma pasta vazia para a lixeira
   /^storage\/v1\/folders\/[^/]+\/documents\/[^/]+\/metadata$/i,         // conferência antes de renomear (só os metadados do arquivo)
 ];
+/** Leitura do conteúdo de UM arquivo, só para o "Ver aqui" (0.45.0): GET storage/v1/Folders/{pasta}/documents/{arquivo}, sem parâmetros, só no Onvio. Nada é guardado. */
+export const documentoPermitido = u => { try { const x = new URL(u); return x.protocol === 'https:' && x.hostname === 'onvio.com.br' && /^\/api\/storage\/v1\/Folders\/[0-9A-Za-z-]{6,64}\/documents\/[0-9A-Za-z-]{6,64}$/.test(x.pathname) && !x.search && !x.hash; } catch (e) { return false; } };
 export class AuthError extends Error {}
 
 /** Só estas rotas, só no onvio.com.br. Qualquer outra recusa antes de sair da extensão. */
