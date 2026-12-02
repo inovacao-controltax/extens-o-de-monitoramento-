@@ -305,7 +305,8 @@
   }
   function posicionar() {
     posicionarMarcas();
-    if (!barra || !barra.el || !barra.el.isConnected) { hl.hidden = true; return; }
+    // 0.45.7: com o renomear aberto (rascunho), o contorno azul da linha de baixo saía por cima da janela do Onvio; fica só o contorno laranja do campo
+    if (!barra || !barra.el || !barra.el.isConnected || barra.rascunho) { hl.hidden = true; return; }
     const r = retangulo(barra.el);
     if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) { hl.hidden = true; return; }
     hl.hidden = false; hl.style.left = (r.left - 5) + 'px'; hl.style.top = (r.top - 5) + 'px'; hl.style.width = (r.width + 10) + 'px'; hl.style.height = (r.height + 10) + 'px';
