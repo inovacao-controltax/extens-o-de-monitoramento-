@@ -141,7 +141,7 @@ td.r,th.r{text-align:right;}td .emp{font-weight:600;}td.num{color:var(--ink-2);}
 .sk{height:14px;border-radius:var(--r-xs);background:linear-gradient(90deg,var(--surface-3) 0,var(--surface-2) 50%,var(--surface-3) 100%) 0 0/200% 100%;animation:shimmer 1.2s var(--ease-linear) infinite;}
 @keyframes shimmer{to{background-position:-200% 0;}}
 .reveal{animation:reveal var(--duration-slow) var(--ease-in-out) both;}
-@keyframes reveal{from{opacity:0;filter:blur(var(--blur-small));}}
+@keyframes reveal{from{opacity:0;}}      /* 0.45.5: sem desfoque (filter) na troca de tela: repintava a tela inteira e dava pequenas travadas */
 .toast{position:fixed;right:var(--sp-5);bottom:var(--sp-5);z-index:60;padding:12px 16px;background:var(--masthead);color:var(--masthead-ink);border-left:3px solid var(--status-ok);border-radius:var(--r);box-shadow:var(--shadow-2);
   font-size:var(--fs-control);opacity:0;transform:translateY(var(--distance-base));pointer-events:none;transition:opacity var(--duration-medium) var(--ease-smooth-out),transform var(--duration-medium) var(--ease-smooth-out);}
 .toast.show{opacity:1;transform:none;transition-duration:var(--duration-fast);}
