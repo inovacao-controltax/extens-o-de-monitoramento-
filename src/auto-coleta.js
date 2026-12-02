@@ -43,6 +43,19 @@ export function espacado(fn, ms = 700, agora = () => Date.now()) {
   f.parar = () => { guardado = null; if (timer) { clearTimeout(timer); timer = null; } };      // antes do aviso final (um atrasado não pode passar por cima dele)
   return f;
 }
+/**
+ * O Onvio recusa (401) as primeiras chamadas logo depois de a página abrir, antes de a sessão da aba "assentar" (0.43.12, Josué 02/12/2026: "o erro continua"
+ * nas Notificações: a leitura rodava 2 s depois de a página abrir, falhava com 401 nos dois jeitos de ler, e a fila (uma etapa por vez) só chegava de novo
+ * depois da leitura de 27 min). Se a leitura falha por sessão LOGO no começo (primeiros 90 s), espera 4 s, 12 s e 30 s e tenta de novo, em vez de desistir.
+ * Falha de sessão depois disso (a pessoa saiu do Onvio de verdade) não repete.
+ */
+export async function comEsperaDeSessao(fn, { esperas = [4000, 12000, 30000], dorme = pausa, cedo = 90000, agora = Date.now } = {}) {
+  const t0 = agora();
+  for (let k = 0; ; k++) {
+    try { return await fn(); }
+    catch (e) { if (!(e instanceof AuthError) || k >= esperas.length || agora() - t0 > cedo) throw e; await dorme(esperas[k]); }
+  }
+}
 const soltar = async () => { try { const t = (await st().get(CHAVE_TRAVA))[CHAVE_TRAVA]; if (t && t.id === idAba) await st().remove(CHAVE_TRAVA); } catch (x) { /* nada */ } };
 
 // Dois jeitos de ler: de dentro da página (mesma origem, com o cookie) e, se não der, pelo service worker no mundo da página.
@@ -170,12 +183,12 @@ export async function rodarNotifs() {
     const g = (await st().get(CHAVE_NOTIF))[CHAVE_NOTIF], e = (await st().get(CHAVE_NOTIF_ESTADO))[CHAVE_NOTIF_ESTADO];
     if (!precisaNotifs(g, cfg)) return;
     if (e && e.estado === 'lendo' && Date.now() - e.em < 3 * 60 * 1000) return;                  // outra aba está lendo
-    if (e && e.estado !== 'lendo' && Date.now() - e.em < 5 * 60 * 1000) return;                  // falhou há pouco: espera 5 min
+    if (e && e.estado !== 'lendo' && Date.now() - e.em < 90 * 1000) return;                      // falhou há pouco: espera 90 s (era 5 min)
     lendoNotif = true;
     await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'lendo', em: Date.now() } });
     const { f } = criarFetcher();
     try { const perfil = perfilDaSessao(await f(API + 'security/v1/session-and-bindings')); if (perfil === 'cliente') { await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'cliente', em: Date.now(), msg: 'Acesso de cliente: não lê.' } }); return; } } catch (x) { /* só informativa */ }
-    await lerNotifs(cfg);
+    await comEsperaDeSessao(() => lerNotifs(cfg));
     await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'ok', em: Date.now() } });
   } catch (x) {
     try { await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: x instanceof AuthError ? 'sem_sessao' : 'erro', em: Date.now(), msg: String(x && x.message || x).slice(0, 200) } }); } catch (y) { /* nada */ }
@@ -251,7 +264,7 @@ export async function rodarAgora({ onEstado } = {}) {
     if (!completa && !rapida) return;
     rodando = true;
     if (!(await pegarTrava())) { rodando = false; return; }
-    const res = await segurarAba(() => (completa ? leituraCompleta(cfg, avisa) : leituraRapida(cfg, snap, avisa)));
+    const res = await segurarAba(() => comEsperaDeSessao(() => (completa ? leituraCompleta(cfg, avisa) : leituraRapida(cfg, snap, avisa))));
     if (res && res.refazer) await segurarAba(() => leituraCompleta(cfg, avisa));      // a conferência achou diferença: a próxima já é inteira
   } catch (e) {
     avisa({ estado: e instanceof AuthError ? 'sem_sessao' : 'erro', fimEm: Date.now(), msg: String(e && e.message || e).slice(0, 200) });
@@ -271,7 +284,7 @@ export async function ciclo(onEstado) {
   cicloAtivo = true;
   try {
     await rodarTreinados();        // a lista do Hub é rápida e o bloco Treinados sem envio depende dela: vem primeiro (0.37.9)
-    await rodarNotifs();
+    // as notificações têm fila própria (iniciar): a leitura das empresas (27 min) não pode segurar a nova tentativa delas (0.43.12)
     // as Solicitações têm fila própria (iniciar): não esperam mais a leitura completa das empresas acabar (0.43.2, Josué 30/11/2026:
     // "sem envio continua demorando muito para carregar"; a leitura das ~1.000 empresas segurava as Solicitações por muitos minutos)
     await rodarAgora({ onEstado });
@@ -285,6 +298,8 @@ export function iniciar({ onEstado, atrasoMs = 2000, cadaMs = 60 * 1000 } = {}) 
   setTimeout(() => ciclo(onEstado), atrasoMs);
   setInterval(() => ciclo(onEstado), cadaMs);
   // fila própria das Solicitações (o bloco "Treinados sem envio" depende delas): começa junto, roda ao lado da leitura das empresas
+  setTimeout(() => rodarNotifs(), atrasoMs + 500);
+  setInterval(() => rodarNotifs(), 30 * 1000);
   setTimeout(() => rodarSolicitacoes(), atrasoMs + 1500);
   setInterval(() => rodarSolicitacoes(), cadaMs);
   // A página do Onvio saiu no meio da leitura (recarga, "Ver no portal" indo a outra tela): solta a vez na hora, para a próxima página
