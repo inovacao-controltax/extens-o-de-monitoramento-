@@ -810,6 +810,9 @@ test('plano da leitura: inteira, conferir ou reusar', () => {
   const ok = { fonte: 'onvio', marcas: { a: { p: marcaPasta(1e12, ['P']) } }, inteiraEm: agora - 3600e3, datasInteira: { projetos: 500, projetosOk: 499, pastas: 3000, pastasOk: 2990 }, qualidade: { autores: { metodo: 'equipe' } } };
   assert.deepEqual(planoLeitura(ok, { agora, equipeIds: eq }), { modo: 'reusar', pastas: true });
   assert.equal(planoLeitura({ ...ok, marcas: {} }, { agora, equipeIds: eq }).modo, 'inteira');
+  // 0.45.12: leitura guardada sem o identificador do arquivo não é reaproveitada (senão o botão Corrigir some para sempre)
+  assert.equal(planoLeitura({ ...ok, docs: [{ arquivo: 'a.pdf', docId: '', pastaId: 'P1' }] }, { agora, equipeIds: eq }).motivo, 'sem-identificador');
+  assert.equal(planoLeitura({ ...ok, docs: [{ arquivo: 'a.pdf', docId: 'D1', pastaId: 'P1' }] }, { agora, equipeIds: eq }).modo, 'reusar');
   assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 25 * 3600e3 }, { agora, equipeIds: eq }).modo, 'conferir');
   // datas provadas (200 conferidas, nenhuma diferença): a inteira passa a ser semanal
   assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 25 * 3600e3, confere: { iguais: 300, diferentes: 0 } }, { agora, equipeIds: eq }).modo, 'reusar');
