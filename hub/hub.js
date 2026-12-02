@@ -162,6 +162,35 @@ function focarLinha({ k, id, corrigir }, tentar) {
   const a = tr.querySelector('[data-corrigir-um],[data-corrigir-manual],[data-lixeira-um],[data-lixeira-um-conteudo],[data-notif-um],[data-perm-um]');
   if (a && !a.disabled) a.click(); else toast('Esta linha não tem correção automática.', 'warn');
 }
+
+// Modificações já feitas pela extensão no Onvio para esta empresa (ou funcionário): nomes corrigidos, pastas na lixeira e notificações, da mais nova para a mais antiga.
+function modificacoesDe(k, r) {
+  const quem = String(r.empresa || r.nome || '').trim().toLowerCase(); if (!quem) return [];
+  const tipos = k === 'notificacoes' ? ['notif'] : ['nomes', 'pastas'], out = [];
+  for (const t of tipos) for (const x of linhasHistorico(t)) if (String(x.empresa || '').trim().toLowerCase() === quem) out.push({ ...x, tipo: t });
+  return out.sort((a, b) => String(b.em).localeCompare(String(a.em)));
+}
+function modificacoesHtml(k, r) {
+  const l = modificacoesDe(k, r), lim = 30;
+  if (!l.length) return '<h3 class="sub-h">Modificações feitas</h3><p class="note-txt">Nenhuma modificação feita pela extensão aqui até agora.</p>';
+  const rot = x => x.tipo === 'nomes' ? 'Nome' : x.tipo === 'pastas' ? 'Pasta' : 'Notificações';
+  const linhas = l.slice(0, lim).map(x => `<li><span class="num">${esc(dataHora(x.em))}</span> · <b>${rot(x)}</b>${x.pasta && x.tipo === 'nomes' ? ` <small class="muted">${esc(x.pasta)}</small>` : ''}<br><span class="muted">${esc(x.antes || '—')}</span> → <b>${esc(x.depois)}</b>${x.desfeita ? ' <span class="badge s-warn">desfeita</span>' : ''}</li>`).join('');
+  return `<h3 class="sub-h">Modificações feitas · ${l.length}</h3><ul class="ver-lista ver-mods">${linhas}</ul>${l.length > lim ? `<p class="note-txt">E mais ${l.length - lim}.</p>` : ''}`;
+}
+// Abre o arquivo (PDF ou imagem) dentro de um elemento da própria extensão; devolve o endereço do blob para quem chamou revogar ao fechar.
+async function arquivoNoElemento(alvo, r) {
+  alvo.innerHTML = '<p class="note-txt">Lendo o arquivo no Onvio…</p>';
+  try {
+    const { b64, ct } = await lerDocumento(r.pastaId, r.docId);
+    if (!alvo.isConnected) return '';
+    const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const tipo = tipoDoArquivo(ct, r.arquivo), blob = URL.createObjectURL(new Blob([bytes], { type: tipoMime(ct, r.arquivo, tipo) }));
+    alvo.innerHTML = tipo === 'pdf' ? `<iframe class="ver-pdf" title="${esc(r.arquivo)}" src="${blob}#toolbar=1&navpanes=0"></iframe>`
+      : tipo === 'imagem' ? `<img class="ver-img" alt="${esc(r.arquivo)}" src="${blob}">`
+      : `<p class="note-txt">Este tipo de arquivo não abre aqui. <a href="${blob}" download="${esc(r.arquivo)}">Baixar o arquivo</a></p>`;
+    return blob;
+  } catch (e) { if (alvo.isConnected) alvo.innerHTML = `<p class="note-txt falhou">Não deu para abrir o arquivo aqui: ${esc(motivoAmigavel(String(e && e.message || e)))}.</p>`; return ''; }
+}
 // Janela para o arquivo sem competência: a pessoa digita a competência e confere o nome novo (pode ajustar). Nada é chutado.
 function pedirNomeNovo(l, re) {
   return new Promise(resolve => {
@@ -172,8 +201,14 @@ function pedirNomeNovo(l, re) {
       <p style="white-space:pre-line">${esc(l.empresa)} (${esc(formatCnpj(l.cnpj))})\nPasta: ${esc(l.pasta)}\nNome atual: ${esc(l.arquivo)}</p>
       <div class="field"><label for="pn-comp">Competência (MM-AAAA)</label><input id="pn-comp" class="num" maxlength="7" placeholder="09-2026" autocomplete="off"></div>
       <div class="field"><label for="pn-nome">Nome novo</label><input id="pn-nome" autocomplete="off" spellcheck="false"><span class="hint" id="pn-msg">Digite a competência: o nome novo é montado sozinho e dá para ajustar.</span></div>
+      <div class="pn-ver"><button type="button" class="btn btn-sm" data-pn-ver ${l.pastaId && l.docId && (!l.pastaTipo || l.pastaTipo === 'Folders') ? '' : 'disabled title="Arquivo na raiz do departamento: não abre aqui"'}>Ver no Onvio</button><div id="pn-arq" class="ver-arq"></div><div id="pn-mods" hidden>${modificacoesHtml('nomenclatura', l)}</div></div>
       <div class="actions"><button class="btn" data-r="0" type="button">Cancelar</button><button class="btn btn-primary" data-r="1" type="button" disabled>Renomear</button></div></div>`;
     ov.classList.add('open');
+    let blobPn = '';
+    ov.querySelector('[data-pn-ver]').addEventListener('click', async e => {      // tudo aqui dentro: a página do Onvio não sai do lugar
+      e.currentTarget.disabled = true; ov.querySelector('#pn-mods').hidden = false;
+      const b = await arquivoNoElemento(ov.querySelector('#pn-arq'), l); if (b) blobPn = b;
+    });
     const comp = ov.querySelector('#pn-comp'), nome = ov.querySelector('#pn-nome'), msg = ov.querySelector('#pn-msg'), ok = ov.querySelector('[data-r="1"]');
     let mexeu = false;
     const validar = () => {
@@ -189,7 +224,7 @@ function pedirNomeNovo(l, re) {
     };
     comp.addEventListener('input', () => { const m = /^(0?[1-9]|1[0-2])[-\/. ]?(20\d{2})$/.exec(comp.value.trim()); if (m && !mexeu) nome.value = `${m[1].padStart(2, '0')}-${m[2]} ${base}${ext}`.replace(/\s+/g, ' '); validar(); });
     nome.addEventListener('input', () => { mexeu = true; validar(); });
-    const done = v => { ov.classList.remove('open'); document.removeEventListener('keydown', key); resolve(v); };
+    const done = v => { ov.classList.remove('open'); document.removeEventListener('keydown', key); if (blobPn) { try { URL.revokeObjectURL(blobPn); } catch (e) { /* nada */ } } resolve(v); };
     const key = e => { if (e.key === 'Escape') done(null); if (e.key === 'Enter' && !ok.disabled) done(nome.value.trim()); };
     document.addEventListener('keydown', key);
     ov.onclick = e => { if (e.target === ov) done(null); };
@@ -436,7 +471,7 @@ function toast(m, kind = 'ok') { if (andamAtual && andamAtual.esperandoFim) retu
 
 let navAnt = '', segAnt = '', htmlAnt = '', vistaAnt = '', sujo = false;
 function atualizarPill() {
-  const pill = document.querySelector('.pill-status'), fill = $('ringFill');
+  const pill = document.querySelector('.pill-status');
   const rod = !!andamento && andamento.estado === 'rodando';
   const lendoSnap = !!real() && !!real().lendo && !rod;
   let pct = 0, linha = `coletado ${hora()}`, indet = false;
@@ -447,7 +482,6 @@ function atualizarPill() {
   } else if (lendoSnap) { const q = real().qualidade; pct = q.empresas ? Math.round((q.lidas / q.empresas) * 100) : 0; linha = `${q.lidas} de ${q.empresas} · ${pct}%`; }
   else if (real()) pct = 100;
   pill.classList.toggle('lendo', rod || lendoSnap); pill.classList.toggle('indet', indet);
-  fill.style.strokeDashoffset = String(indet ? 75 : 100 - pct);
   $('fonteNome').textContent = fonteNome(); $('stamp').textContent = linha;
   pill.title = rod ? (andamento.msg || '') : '';
 }
@@ -1032,7 +1066,7 @@ function conteudoVerAqui(k, r) {
     const lista = na.itens.map(d => { const ruim = testFileName(cfg.filePattern, d.arquivo) === false; return `<li class="${d.docId === r.docId ? 'atual' : ''}"><span class="num">${esc(d.arquivo)}</span>${d.docId === r.docId ? ' <small>este</small>' : ruim ? ' <small class="ruim">fora do padrão</small>' : ''}<small class="muted">${esc(fmtDia(d.data))}</small></li>`; }).join('');
     return `${linhaFato('Empresa', `${esc(r.empresa)} · ${esc(formatCnpj(r.cnpj))}`)}${linhaFato('Pasta', esc(r.pasta))}${linhaFato('Arquivo', `<span class="num">${esc(r.arquivo)}</span>`)}${linhaFato('Enviado', `${esc(fmtDia(r.data))} · ${r.origem === 'cliente' ? 'pelo cliente' : r.origem === 'escritorio' ? 'pelo escritório' : 'autor não identificado'}`)}
       ${p ? linhaFato('Nome proposto', `<span class="num">${esc(p)}</span> <small class="muted">(${esc(ORIGEM_COMPETENCIA[origemNomes.get(r.docId)] || '')})</small>`) : linhaFato('Nome proposto', '<span class="muted">sem competência no nome, na pasta nem na data de envio: você digita</span>')}
-      <div class="ver-acoes">${acaoNome(r)}${raiz && r.pastaId && r.docId ? '<button type="button" class="btn btn-sm" data-ver-arquivo>Ver o arquivo aqui</button>' : '<span class="muted">Este arquivo está na raiz do departamento: para ver o conteúdo, use Abrir no Onvio.</span>'}</div>
+      <div class="ver-acoes">${acaoNome(r)}${raiz && r.pastaId && r.docId ? '<button type="button" class="btn btn-sm" data-ver-arquivo>Ver o arquivo aqui</button>' : '<span class="muted">Este arquivo está na raiz do departamento: o conteúdo dele não abre aqui.</span>'}</div>
       <div class="ver-arq" id="verArq"></div>
       <h3 class="sub-h">Na mesma pasta · ${na.total} arquivo${na.total === 1 ? '' : 's'}</h3>
       <ul class="ver-lista">${lista || '<li class="muted">Nenhum arquivo lido nesta pasta.</li>'}</ul>${na.total > na.itens.length ? `<p class="note-txt">E mais ${na.total - na.itens.length}.</p>` : ''}`;
@@ -1069,12 +1103,11 @@ function verAqui(ch, { abrirArquivo = false } = {}) {
   const k = ch.split(':')[0];
   fecharVerAqui();
   const d = document.createElement('aside'); d.id = 'verAqui'; d.className = 'ver-aqui'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-label', TIT_VER[k] || 'Detalhe');
-  d.innerHTML = `<header class="ver-cab"><div><small>${esc(TIT_VER[k] || '')}</small><h2>${esc(r.empresa || r.nome || '')}</h2></div><div class="ver-top"><button type="button" class="btn btn-sm" data-ver-onvio title="Leva a página do Onvio até este item (você sai da extensão)">Abrir no Onvio ↗</button><button type="button" class="btn btn-sm ver-x" data-ver-fechar aria-label="Fechar">×</button></div></header><div class="ver-aviso" id="verAviso" hidden></div><div class="ver-corpo" id="verCorpo">${conteudoVerAqui(k, r)}</div>`;
+  d.innerHTML = `<header class="ver-cab"><div><small>${esc(TIT_VER[k] || '')}</small><h2>${esc(r.empresa || r.nome || '')}</h2></div><div class="ver-top"><button type="button" class="btn btn-sm ver-x" data-ver-fechar aria-label="Fechar">×</button></div></header><div class="ver-aviso" id="verAviso" hidden></div><div class="ver-corpo" id="verCorpo">${conteudoVerAqui(k, r)}${modificacoesHtml(k, r)}</div>`;
   document.body.appendChild(d); document.body.classList.add('com-ver');
   verAberto = { ch, k, blob: '' };
   document.addEventListener('keydown', escVerAqui);
   d.querySelector('[data-ver-fechar]').addEventListener('click', fecharVerAqui);
-  d.querySelector('[data-ver-onvio]').addEventListener('click', () => verNoPortal(ch));
   ligarAcoes(d);
   d.querySelectorAll('[data-avisar]').forEach(e => e.addEventListener('click', () => abrirAviso(e.dataset.avisar)));
   d.querySelectorAll('[data-sil]').forEach(e => e.addEventListener('click', () => abrirSilenciar(e.dataset.sil)));
@@ -1083,21 +1116,11 @@ function verAqui(ch, { abrirArquivo = false } = {}) {
 }
 async function abrirArquivoAqui(r) {
   const alvo = document.getElementById('verArq'); if (!alvo) return;
-  alvo.innerHTML = '<p class="note-txt">Lendo o arquivo no Onvio…</p>';
-  try {
-    const { b64, ct } = await lerDocumento(r.pastaId, r.docId);
-    if (!document.getElementById('verArq') || !verAberto) return;      // fechou enquanto lia
-    const bin = atob(b64), bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    const tipo = tipoDoArquivo(ct, r.arquivo), blob = URL.createObjectURL(new Blob([bytes], { type: tipoMime(ct, r.arquivo, tipo) }));
-    if (verAberto.blob) { try { URL.revokeObjectURL(verAberto.blob); } catch (e) { /* nada */ } }
-    verAberto.blob = blob;
-    alvo.innerHTML = tipo === 'pdf' ? `<iframe class="ver-pdf" title="${esc(r.arquivo)}" src="${blob}#toolbar=1&navpanes=0"></iframe>`
-      : tipo === 'imagem' ? `<img class="ver-img" alt="${esc(r.arquivo)}" src="${blob}">`
-      : `<p class="note-txt">Este tipo de arquivo não abre aqui. <a href="${blob}" download="${esc(r.arquivo)}">Baixar o arquivo</a></p>`;
-  } catch (e) {
-    const alvo2 = document.getElementById('verArq'); if (!alvo2) return;
-    alvo2.innerHTML = `<p class="note-txt falhou">Não deu para abrir o arquivo aqui: ${esc(motivoAmigavel(String(e && e.message || e)))}.</p>`;
-  }
+  const b = await arquivoNoElemento(alvo, r);
+  if (!b) return;
+  if (!verAberto) { try { URL.revokeObjectURL(b); } catch (e) { /* nada */ } return; }      // fechou enquanto lia
+  if (verAberto.blob) { try { URL.revokeObjectURL(verAberto.blob); } catch (e) { /* nada */ } }
+  verAberto.blob = b;
 }
 // Depois de uma correção a linha some da lista: o painel diz isso em vez de mostrar botões que já não valem.
 function atualizarVerAqui() {

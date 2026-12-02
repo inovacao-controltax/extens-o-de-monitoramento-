@@ -358,3 +358,8 @@ tr.linha-foco td{animation:linhaFoco 2.6s ease-out;}
 .ver-tab th{color:var(--ink-3);font-weight:600;font-size:var(--fs-meta);}
 body.com-ver .toast{right:calc(min(580px,94vw) + var(--sp-5));}
 @media (max-width:980px){body.com-ver .toast{right:var(--sp-5);}}
+/* 0.45.1: "Ver no Onvio" dentro da janela de digitar a competência (tudo na extensão) e a lista de modificações */
+.pn-ver{display:grid;gap:var(--sp-2);margin:var(--sp-2) 0;max-height:38vh;overflow:auto;overscroll-behavior:contain;}
+.pn-ver .ver-arq:empty{display:none;}
+.ver-mods li{display:block;}
+.modal .ver-pdf{width:100%;height:32vh;border:1px solid var(--rule);border-radius:var(--r);}
