@@ -50,6 +50,10 @@ $('cfgBtn').innerHTML = I.gear;
 
 const secClass = s => ({ 'Pessoal': 'sec-pessoal', 'Contábil': 'sec-contabil', 'Fiscal': 'sec-fiscal', 'Financeiro': 'sec-financeiro' }[s] || 'sec-outro');
 const sector = s => `<span class="sector ${secClass(s)}">${esc(s)}</span>`;
+// Demanda conferida no Hub (0.43.10, Josué 02/12/2026: "se a empresa foi treinada e não usou o portal em 30 dias, ele tem que verificar se a empresa
+// está como sem demanda; se não estiver, aí sim mostrar na extensão como sem envio"): os setores com demanda segundo o Hub, ou "não conferida" quando o Hub
+// ainda não disse (nunca se presume "sem demanda", mas a pessoa vê que a conferência não aconteceu).
+const demandaCelula = r => r.comDemanda === true ? r.setoresDemanda.map(sector).join('') : `<span class="muted" title="O Hub ainda não informou a demanda desta empresa. Abra o Portal do Cliente no Hub e puxe as treinadas de novo.">demanda não conferida</span>`;
 const badge = (t, c) => `<span class="badge ${c}">${esc(t)}</span>`;
 const SETORES = ['Todos', 'Pessoal', 'Fiscal', 'Contábil'];
 
@@ -216,7 +220,7 @@ const TABS = {
   semEnvio: { label: 'Treinados sem envio', icon: I.clock, sev: 's-late', title: 'Clientes treinados que não estão enviando',
     hint: 'Treinados, com demanda, sem envio recente no portal', setores: r => r.demanda,
     cols: [['Empresa'], ['CNPJ', 'num'], ['Treinado em', 'num col-sec'], ['Demanda'], ['Último envio', 'col-sec'], ['Situação'], ['', 'r']],
-    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), fmt(r.treinadoEm), r.demanda.map(sector).join(''),
+    row: r => [`<span class="emp">${esc(r.empresa)}</span>`, esc(formatCnpj(r.cnpj)), fmt(r.treinadoEm), demandaCelula(r),
       r.dias === null ? `<span class="muted">nenhum desde o treinamento${r.usoAnteriorDias != null ? ` · antes dele, há ${r.usoAnteriorDias} dias` : ''}</span>` : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte || 'arquivo')}</span>`,
       r.dias === null ? badge(r.desdeTreinoDias != null ? `${r.desdeTreinoDias} dias sem usar desde o treinamento` : 'Nenhum envio registrado', 's-late') : badge(`${r.dias} dias sem envio`, 's-warn'),
       `<span style="display:inline-flex;gap:6px;align-items:center">${(cfg.avisados || {})[r.cnpj] ? `<small class="muted" title="Dia em que o rascunho do aviso foi aberto">aviso em ${fmt(cfg.avisados[r.cnpj])}</small>` : ''}<button type="button" class="btn btn-sm btn-acao" data-avisar="${esc(r.cnpj)}" title="Prepara o e-mail para o cliente no Zimbra (você confere e envia)">Avisar</button><button type="button" class="btn btn-sm" data-sil="${esc(r.cnpj)}" title="Não acompanhar esta empresa por um tempo (sem movimento, férias coletivas…)">Silenciar</button>${botaoVer('semEnvio', r)}</span>`],
@@ -569,10 +573,16 @@ function emDiaHtml() {
     <div class="tbl-wrap"><table><thead><tr><th>Empresa</th><th>CNPJ</th><th>Treinamento concluído</th><th>Última atividade</th><th>Situação</th></tr></thead><tbody>${lista.map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="num">${esc(formatCnpj(r.cnpj))}</td><td class="num">${r.treinadoEm ? `${esc(diaBr(r.treinadoEm))}${r.desdeTreinoDias != null ? ` <span class="muted">· há ${r.desdeTreinoDias} dia${r.desdeTreinoDias === 1 ? '' : 's'}</span>` : ''}` : '<span class="muted">sem data</span>'}</td><td>${r.dias === null ? `<span class="muted">${r.usoAnteriorDias != null ? `nenhuma desde o treinamento (antes dele: há ${r.usoAnteriorDias} dias)` : r.desdeTreinoDias != null ? 'nenhuma desde o treinamento' : 'nenhuma registrada'}</span>` : `há ${r.dias} dias <span class="muted">· ${esc(r.fonte)}</span>`}</td><td>${silenciadas.has(r.cnpj) ? badge('Silenciada', 's-warn') : r.dias === null && r.desdeTreinoDias != null && r.desdeTreinoDias < CARENCIA() ? badge(`Carência até ${fimCarencia(r)}`, 's-pend') : r.dias === null ? badge('Sem uso', 's-late') : r.comDemanda === false && r.dias > cfg.diasSemEnvio ? badge('Sem demanda', 's-ok') : badge('Em dia', 's-ok')}</td></tr>`).join('')}</tbody></table></div>
     ${avisos.length ? `<p class="note-txt">${avisos.map(esc).join(' ')}</p>` : ''}`;
 }
+// Sem a demanda do Hub não dá para saber quais treinadas estão "sem demanda" (essas não aparecem em "sem envio"): a pessoa precisa saber.
+function avisoDemandaHtml() {
+  const mapa = demandaHub && demandaHub.mapa;
+  if (!cfg || !cfg.trained.length || (mapa && Object.keys(mapa).length)) return '';
+  return '<p class="aviso-lendo falhou" role="status">A demanda das empresas ainda não veio do Hub, então não deu para conferir quais estão sem demanda (essas não entram em "sem envio"). Abra o Portal do Cliente no Hub e clique em Puxar treinadas.</p>';
+}
 function blockHtml(k) {
   const t = TABS[k], open = state.open[k];
   const f = falta(k), aviso = f ? `<p class="aviso-lendo${f.falhou ? ' falhou' : ''}" role="status">${f.falhou ? 'Sem dados: ' : 'Ainda lendo: '}${esc(f.txt)}${f.falhou ? '' : ' A lista abaixo pode mudar quando terminar.'}</p>` : '';
-  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() + tirarPermHtml() + historicoPermHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}</div></section>`;
+  return `${aviso}<section class="blk"><button type="button" class="blk-h" data-blk="${k}" aria-expanded="${open}"><span class="chev">${I.chev}</span><h2>${esc(t.title)}</h2><span class="count">${data(k).length}</span><span class="hint">${esc(t.hint)}</span>${I.info}</button><div class="blk-b" ${open ? '' : 'hidden'}>${k === 'nomenclatura' ? correcaoNomesHtml() + historicoCorrecoesHtml('nomes') : ''}${k === 'pastas' ? excluirPastasHtml() + historicoCorrecoesHtml('pastas') : ''}${k === 'notificacoes' ? corrigirNotifHtml() + historicoCorrecoesHtml('notif') : ''}${k === 'permissoes' ? permInfoHtml() + tirarPermHtml() + historicoPermHtml() : ''}${k === 'semEnvio' ? avisoDemandaHtml() : ''}${tableHtml(k)}${k === 'semEnvio' ? silBarHtml() : ''}</div></section>`;
 }
 
 // Resumo do dia: o que apareceu nas últimas 24 h e quanto cada monitor mudou desde ontem (do histórico; nada novo é lido nem notificado).
