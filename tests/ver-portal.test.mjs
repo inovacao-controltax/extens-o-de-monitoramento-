@@ -65,6 +65,8 @@ test('"ver no portal": a volta para a extensão só aceita lista conhecida', () 
   assert.equal(voltaDaUrl(''), null);
   assert.deepEqual(voltaSegura({ k: 'envios', id: '11444777000161', corrigir: 'sim' }), { k: 'envios', id: '11444777000161', corrigir: false });
   assert.equal(voltaSegura({ k: 'coleta' }), null);
+  assert.deepEqual(voltaSegura({ k: 'nomenclatura', id: 'D1', corrigir: true, arq: ' 09.zip ', pasta: 'Fiscal/Apuração' }), { k: 'nomenclatura', id: 'D1', corrigir: true, arq: '09.zip', pasta: 'Fiscal/Apuração' });
+  assert.deepEqual(voltaDaUrl('?camada=1&volta=nomenclatura&linha=D1&arq=09.zip'), { k: 'nomenclatura', id: 'D1', corrigir: false, arq: '09.zip' });
 });
 
 test('"ver no portal" das notificações: o caminho pelo menu do Portal do Cliente', () => {
