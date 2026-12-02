@@ -32,36 +32,49 @@ export function leituraPermitida(url) {
 /** Nome da rota sem ids e sem valores (para o relatório): storage/v2/Folders/{id}/children. */
 export const rotulo = url => { try { return new URL(url).pathname.slice(5).replace(/\/[^/]+(?=\/children$)/, '/{id}').replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}/gi, '{id}') + (new URL(url).searchParams.has('primaryAssociationId') ? '?primaryAssociationId={id}' : ''); } catch (e) { return String(url).slice(0, 60); } };
 /**
- * Limite GERAL de chamadas ao mesmo tempo, que se ajusta sozinho (para a leitura ser o mais rápida possível sem sobrecarregar o Onvio):
- *  - começa BAIXO (`inicio`, para medir a resposta do Onvio sem congestionar) e SOBE de um em um enquanto o tempo de resposta continua perto do melhor já visto;
- *  - DESCE de um em um quando a resposta fica bem mais lenta (o Onvio está saturando);
- *  - cai pela metade (mínimo `min`) em 429/502/503/504 e só volta a subir depois de respostas boas.
- * `estatisticas()` devolve o que aconteceu (para saber onde está o limite real).
+ * Limite GERAL de chamadas ao mesmo tempo (motor de leitura 0.43.11; Josué, 02/12/2026: "esse tempo de leitura é inaceitável… o tempo de leitura fica
+ * variando, uma hora ele lê rápido e na outra ele demora"; "se for preciso troque o motor de leitura").
+ * O controle antigo comparava o tempo de resposta com o MELHOR já visto (que só descia): o tamanho da página muda muito o tempo de cada chamada,
+ * então qualquer fase mais pesada parecia "o Onvio saturando" e o limite caía até 2 (94 reduções numa leitura de 27 min com 4,7 chamadas/s).
+ * Agora o controle é o de redes (AIMD) por sinal CLARO do Onvio, sem comparar com o melhor de todos os tempos:
+ *  - começa ALTO (`inicio`) e sobe de um em um a cada 20 respostas boas, até `max`;
+ *  - cai pela metade (mínimo `min`) em 429/502/503/504 e em falha de rede, e só volta a subir depois de respostas boas;
+ *  - trava de segurança por lentidão EXTREMA: a mediana das últimas 40 respostas mais de 8 vezes o patamar (20% mais rápido das últimas 400) reduz
+ *    em 25%, com pausa de 60 chamadas antes da próxima redução (nunca em cadeia).
+ * `estatisticas()` devolve o que aconteceu (inclui o limite médio, para saber se o ritmo ficou estável).
  */
 export function limitado(fetcher, { max = 32, min = 2, inicio = 6 } = {}) {
-  let alvo = Math.min(inicio, max), ativos = 0, boas = 0, n = 0, ewma = 0, melhor = Infinity, pico = alvo, recuos = 0, lentos = 0, soma = 0;
+  let alvo = Math.min(inicio, max), ativos = 0, boas = 0, n = 0, pico = alvo, recuos = 0, lentos = 0, soma = 0, somaAlvo = 0, pausaReducao = 0;
+  const anel = []; let pos = 0;
   const fila = [];
   const andar = () => { while (ativos < alvo && fila.length) { ativos++; fila.shift()(); } };
+  const percentil = (lista, q) => { const o = lista.slice().sort((a, b) => a - b); return o[Math.min(o.length - 1, Math.floor(q * o.length))]; };
   const medir = ms => {
     ms = Math.max(1, ms);
-    n++; soma += ms; ewma = ewma ? ewma * 0.9 + ms * 0.1 : ms;
-    if (n >= 20) melhor = Math.min(melhor, ewma);
-    if (n >= 40 && n % 10 === 0) {
-      if (ewma > melhor * 1.8 && alvo > min) { alvo--; lentos++; boas = 0; }                        // saturando: reduz um
-      else if (ewma < melhor * 1.3 && alvo < max && boas >= 10) { alvo++; pico = Math.max(pico, alvo); boas = 0; }   // folga: sobe um
+    n++; soma += ms; somaAlvo += alvo;
+    if (anel.length < 400) anel.push(ms); else { anel[pos] = ms; pos = (pos + 1) % 400; }
+    if (pausaReducao > 0) pausaReducao--;
+    if (n >= 100 && n % 20 === 0) {
+      const recentes = anel.length < 400 ? anel.slice(-40) : [...anel.slice(pos), ...anel.slice(0, pos)].slice(-40);
+      if (pausaReducao === 0 && alvo > min && percentil(recentes, 0.5) > 8 * percentil(anel, 0.2)) { alvo = Math.max(min, Math.floor(alvo * 0.75)); lentos++; boas = 0; pausaReducao = 60; }
     }
+    if (boas >= 20 && alvo < max) { alvo++; pico = Math.max(pico, alvo); boas = 0; }
   };
   const f = url => new Promise((ok, erro) => {
     fila.push(async () => {
       const t0 = Date.now();
       try { const r = await fetcher(url); boas++; medir(Date.now() - t0); ok(r); }
-      catch (e) { if (/HTTP (429|502|503|504)/.test(String(e && e.message))) { alvo = Math.max(min, Math.floor(alvo / 2)); boas = 0; recuos++; } erro(e); }
+      catch (e) {
+        const m = String(e && e.message || e);
+        if (/HTTP (429|502|503|504)|falha de rede/.test(m)) { alvo = Math.max(min, Math.floor(alvo / 2)); boas = 0; recuos++; }
+        erro(e);
+      }
       finally { ativos--; andar(); }
     });
     andar();
   });
   f.via = fetcher.via; f.alvo = () => alvo; f.ativos = () => ativos;
-  f.estatisticas = () => ({ chamadas: n, latenciaMediaMs: n ? Math.round(soma / n) : 0, limiteFinal: alvo, limitePico: pico, recuos, reducoesPorLentidao: lentos });
+  f.estatisticas = () => ({ chamadas: n, latenciaMediaMs: n ? Math.round(soma / n) : 0, limiteFinal: alvo, limitePico: pico, limiteMedio: n ? Math.round((somaAlvo / n) * 10) / 10 : alvo, recuos, reducoesPorLentidao: lentos });
   return f;
 }
 export const guardar = (fetcher, onChamada) => async url => {
@@ -407,11 +420,33 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
 }
 
 /**
+ * Repete a chamada que falhou por motivo passageiro (5xx, rede, resposta inválida): até 3 tentativas, esperando 250 ms e 1 s, FORA do limite de
+ * chamadas (a espera não segura vaga). Antes, uma chamada ruim derrubava a empresa inteira (de ~8 chamadas) e ela era relida do zero no fim.
+ * Sessão (401/403) e recusa da rota (400/404/412) não se repetem: outra tentativa não ajuda.
+ */
+const NAO_REPETE_CHAMADA = /HTTP (400|404|412)|leitura não permitida/;
+export function comRetentativa(fetcher, { tentativas = 3, base = 250, espera = dorme } = {}) {
+  const f = async url => {
+    for (let k = 1; ; k++) {
+      try { return await fetcher(url); }
+      catch (e) {
+        if (e instanceof AuthError || k >= tentativas || NAO_REPETE_CHAMADA.test(String(e && e.message || ''))) throw e;
+        await espera(base * k * k);
+      }
+    }
+  };
+  f.via = fetcher.via;
+  return f;
+}
+const motivoCurto = e => String(e && e.message || e).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32}/gi, '{id}').replace(/\d{6,}/g, '#').slice(0, 110);
+
+/**
  * Coleta várias empresas, `paralelo` de cada vez (padrão 1). `prioridade` (Set de CNPJ) lê essas primeiro.
  * onProgresso({feito,total}); onParcial({docs, qualidade}) a cada `cadaParcialMs` com o que já foi lido (docs já classificados, cópia);
  * parar() => true interrompe. Erro de sessão (AuthError) interrompe tudo; falha numa empresa não derruba as outras.
  */
-export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgresso, parar, conhecidas, descer, paralelo = 1, prioridade, onParcial, cadaParcialMs = 2500, rapido = false, equipeIds, base = null } = {}) {
+export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgresso, parar, conhecidas, descer, paralelo = 1, prioridade, onParcial, cadaParcialMs = 2500, rapido = false, equipeIds, base = null, esperaTentativa = 250 } = {}) {
+  const brutoFetcher = fetcher; fetcher = comRetentativa(brutoFetcher, { base: esperaTentativa });      // as chamadas da leitura repetem sozinhas; a sessão (sessaoViva) usa o bruto
   let alvo = clientes.filter(c => !c.inativo && c.ids.length);
   const ehPrior = c => !!prioridade && (prioridade.has(c.cnpj) || prioridade.has(String(c.cnpj || '').slice(0, 8)));   // pelo CNPJ ou pela raiz (matriz e filiais)
   if (prioridade && prioridade.size) alvo = [...alvo.filter(ehPrior), ...alvo.filter(c => !ehPrior(c))];
@@ -426,7 +461,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
     const k = chaveDe(c), a = antesDe(c); if (r.marcas && k) marcas[k] = r.reaproveitados && a ? { ...a.marcas, ...r.marcas } : r.marcas; };
   // Uma recusa numa empresa não prova que a sessão caiu (o Onvio recusa pastas soltas): confere a sessão antes de parar tudo.
   // Mais de 30 recusas com a sessão viva também param (algo está errado e não adianta insistir).
-  const sessaoViva = async () => { if (++recusasSessao > 30) return false; try { await fetcher(API + 'security/v1/session-and-bindings'); return true; } catch (e) { return false; } }; const falhadas = [], empresas = [];   // empresas = as que foram lidas (mesmo sem nenhum arquivo): para listar quem nunca enviou                       // o 1º parcial sai logo depois da 1ª empresa
+  const sessaoViva = async () => { if (++recusasSessao > 30) return false; try { await brutoFetcher(API + 'security/v1/session-and-bindings'); return true; } catch (e) { return false; } }; const falhadas = [], empresas = [], ultimoErro = new Map();   // empresas = as que foram lidas (mesmo sem nenhum arquivo): para listar quem nunca enviou                       // o 1º parcial sai logo depois da 1ª empresa
   const resumo = (lista) => { const x = { ...q }; x.docs = lista.filter(d => d.arquivo).length; x.origemIndefinida = lista.filter(d => d.arquivo && d.origem === 'indefinida').length; return x; };
   async function trabalhador() {
     while (!fatal) {
@@ -439,7 +474,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
         if (r.truncado) q.truncadas++;
       } catch (e) {
         if (e instanceof AuthError && !(await sessaoViva())) { fatal = e; return; }      // a sessão caiu mesmo: para tudo
-        q.falhas++; falhadas.push(c);                                                    // só esta empresa falhou: relida no fim
+        q.falhas++; falhadas.push(c); ultimoErro.set(c, motivoCurto(e));                 // só esta empresa falhou: relida no fim (até 2 passadas)
       }
       if (!c.cnpj) q.semCnpj++;
       if (onProgresso) onProgresso({ feito: q.lidas + q.falhas, total: alvo.length });
@@ -456,22 +491,29 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   }
   await Promise.all(Array.from({ length: Math.max(1, paralelo) }, trabalhador));
   if (gravando) await gravando;      // o último parcial termina antes do resultado final (nunca grava por cima dele)
-  // Confiabilidade: o que falhou (rede, 5xx) é lido de novo, uma vez, no fim; só o que falhar de novo conta como falha.
-  if (!fatal && falhadas.length && !(parar && parar())) {
-    q.recuperadas = 0;
+  // Confiabilidade: o que falhou é lido de novo no fim, em até 2 passadas (a 1ª com 6 empresas juntas; a 2ª, depois de 2,5 s de calma, com 3);
+  // só o que falhar de novo conta como falha, com o motivo.
+  q.recuperadas = 0;
+  for (const passada of [{ juntas: 6, calma: 0 }, { juntas: 3, calma: 2500 }]) {
+    if (fatal || !falhadas.length || (parar && parar())) break;
+    if (passada.calma && esperaTentativa > 0) await dorme(passada.calma);
     const restantes = falhadas.splice(0);
-    await Promise.all(Array.from({ length: Math.min(3, restantes.length) }, async () => {
+    await Promise.all(Array.from({ length: Math.min(passada.juntas, restantes.length) }, async () => {
       for (let c; (c = restantes.shift()) && !fatal;) {
         try {
           const r = await lerEmpresa(fetcher, c, { pausa, conhecidas, soConhecidas: true, descer, rapido, antes: antesDe(c) });
-          docs.push(...r.docs); q.lidas++; q.falhas--; q.recuperadas++; empresas.push({ empresa: c.nome, cnpj: c.cnpj }); guardarVer(c, r);
+          docs.push(...r.docs); q.lidas++; q.falhas--; q.recuperadas++; empresas.push({ empresa: c.nome, cnpj: c.cnpj }); guardarVer(c, r); ultimoErro.delete(c);
           if (!r.projetos) q.semProjeto++;
           if (r.truncado) q.truncadas++;
-        } catch (e) { if (e instanceof AuthError && !(await sessaoViva())) { fatal = e; return; } }      // recusada de novo com a sessão viva: fica como falha
+        } catch (e) {
+          if (e instanceof AuthError && !(await sessaoViva())) { fatal = e; return; }
+          falhadas.push(c); ultimoErro.set(c, motivoCurto(e));      // falhou de novo: fica para a próxima passada ou como falha
+        }
         if (onProgresso) onProgresso({ feito: q.lidas + q.falhas, total: alvo.length });
       }
     }));
   }
+  { const por = new Map(); for (const m of ultimoErro.values()) por.set(m, (por.get(m) || 0) + 1); q.motivosFalha = [...por].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([motivo, n]) => ({ motivo, n })); }
   if (fatal) throw fatal;
   const aut = classificarAutores(docs, { equipeIds });
   const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, confere: { ...ESTAT.confere }, modo: base ? base.modo : 'inteira' });

@@ -465,7 +465,7 @@ test('lista fechada: Solicitações de Serviço só as 10 listas e os trâmites;
 });
 
 // ---- Leitura rápida (0.13.0) ----
-import { limitado } from '../src/onvio-reader.js';
+import { limitado, comRetentativa } from '../src/onvio-reader.js';
 const esp = ms => new Promise(r => setTimeout(r, ms));
 test('limitado: nunca passa do limite de chamadas ao mesmo tempo', async () => {
   let ativas = 0, pico = 0;
@@ -523,12 +523,12 @@ test('página grande: se o Onvio recusar (400) volta a 100 e lembra; o resultado
   assert.deepEqual(tamanhos.slice(2), [100]);            // já lembrou: não tenta 500 de novo
 });
 test('empresa que falhou é lida de novo no fim: só falha de verdade quem falhar duas vezes', async () => {
-  const falhou = new Set();
+  let quedas2 = 0;
   const api = async url => {
     const u = new URL(url), p = u.pathname.slice(5);
     if (/^storage\/v1\/projects$/.test(p)) {
       const c = u.searchParams.get('primaryAssociationId');
-      if (c === '2' && !falhou.has(c)) { falhou.add(c); throw new Error('HTTP 503'); }       // cai na 1ª vez e se recupera
+      if (c === '2' && quedas2 < 3) { quedas2++; throw new Error('HTTP 503'); }              // cai nas 3 tentativas da 1ª passada e se recupera na 2ª
       if (c === '3') throw new Error('HTTP 500');                                              // nunca volta
       return { items: [{ id: 'P' + c, name: 'Fiscal' }] };
     }
@@ -536,8 +536,9 @@ test('empresa que falhou é lida de novo no fim: só falha de verdade quem falha
     return { items: [] };
   };
   const cl = [1, 2, 3].map(i => ({ ids: [String(i)], codigo: String(i), nome: 'E' + i, cnpj: String(i).padStart(14, '0'), inativo: false }));
-  const r = await coletar(guardar(api), cl, { conhecidas: ['Fiscal'], descer: ['Fiscal'], pausa: () => esp(0), paralelo: 2, rapido: true });
+  const r = await coletar(guardar(api), cl, { conhecidas: ['Fiscal'], descer: ['Fiscal'], pausa: () => esp(0), paralelo: 2, rapido: true, esperaTentativa: 0 });
   assert.equal(r.qualidade.lidas, 2); assert.equal(r.qualidade.falhas, 1); assert.equal(r.qualidade.recuperadas, 1);
+  assert.deepEqual(r.qualidade.motivosFalha, [{ motivo: 'HTTP 500', n: 1 }]);       // o motivo de quem não voltou
   assert.deepEqual(r.docs.map(d => d.cnpj).sort(), ['00000000000001', '00000000000002']);
 });
 test('previsão de término só depois de algumas empresas e nunca no fim', () => {
@@ -555,14 +556,33 @@ test('limitado: com resposta rápida e estável, o limite sobe até o máximo', 
   assert.ok(f.estatisticas().limitePico > 4, 'pico ' + f.estatisticas().limitePico);
   assert.ok(f.alvo() <= 12);
 });
-test('limitado: se a resposta piora quando há mais chamadas ao mesmo tempo, o limite recua e o pico não passa do ponto bom', async () => {
-  let ativas = 0;
-  // o "Onvio" simulado fica mais lento a cada chamada simultânea acima de 6
-  const f = limitado(async () => { ativas++; const extra = Math.max(0, ativas - 6) * 12; await esp(3 + extra); ativas--; return 1; }, { max: 24, min: 2, inicio: 4 });
-  await Promise.all(Array.from({ length: 500 }, () => f('x')));
+test('limitado: uma fase mais pesada (páginas grandes, 3x mais lenta) depois de uma rápida não derruba o limite (o controle antigo caía de 20 até o mínimo)', async () => {
+  let k = 0;
+  const f = limitado(async () => { k++; await esp(k <= 150 ? 2 : 7); return 1; }, { max: 20, min: 6, inicio: 12 });
+  await Promise.all(Array.from({ length: 800 }, () => f('x')));
   const e = f.estatisticas();
-  assert.ok(e.reducoesPorLentidao > 0, 'sem redução por lentidão');
-  assert.ok(e.limitePico <= 12 && f.alvo() <= 10, `pico ${e.limitePico} final ${f.alvo()}`);       // o ponto bom é ~6; nunca vai até o máximo (24)
+  assert.equal(e.reducoesPorLentidao, 0, 'reduziu por lentidão numa fase só mais pesada');
+  assert.ok(f.alvo() >= 18 && e.limiteMedio >= 16, `final ${f.alvo()} médio ${e.limiteMedio}`);
+});
+test('limitado: parada EXTREMA (10x mais lento, de uma vez) reduz em 25%, uma vez por pausa, e nunca abaixo do mínimo', async () => {
+  let lento = false;
+  const f = limitado(async () => { await esp(lento ? 60 : 2); return 1; }, { max: 16, min: 6, inicio: 16 });
+  await Promise.all(Array.from({ length: 400 }, () => f('x')));         // patamar rápido
+  const antes = f.alvo(); lento = true;
+  await Promise.all(Array.from({ length: 220 }, () => f('x')));
+  const e = f.estatisticas();
+  assert.ok(e.reducoesPorLentidao >= 1, 'não reduziu');
+  assert.ok(f.alvo() < antes && f.alvo() >= 6, `antes ${antes} depois ${f.alvo()}`);
+});
+test('limitado: o limite começa no alto e a falha de rede e o 503 cortam pela metade; limite médio nas estatísticas', async () => {
+  let falha = 0;
+  const f = limitado(async () => { if (falha++ < 3) throw new Error('Tentativas: página: falha de rede'); await esp(1); return 1; }, { max: 24, min: 8, inicio: 16 });
+  assert.equal(f.alvo(), 16);
+  for (let i = 0; i < 3; i++) await f('x').catch(() => {});
+  assert.equal(f.alvo(), 8);                                             // 16 -> 8 -> 8 -> 8 (mínimo)
+  await Promise.all(Array.from({ length: 100 }, () => f('x')));
+  assert.ok(f.alvo() > 8);
+  assert.ok(f.estatisticas().limiteMedio >= 8);
 });
 test('limitado: estatísticas contam chamadas e recusas', async () => {
   let falha = 0;
@@ -811,4 +831,13 @@ test('andamento espaçado: um por intervalo, o último chega e parar cancela o a
   t = 2000; f(4); t = 2100; f(5); f.parar();
   await new Promise(r => setTimeout(r, 800));
   assert.deepEqual(vistos, [1, 3, 4]);
+});
+
+test('chamada com erro passageiro repete sozinha (3 tentativas) sem derrubar a empresa; recusa da rota (404) e sessão não repetem', async () => {
+  let n = 0, esperas = [];
+  const f = comRetentativa(async () => { if (++n < 3) throw new Error('HTTP 503'); return 'ok'; }, { espera: ms => { esperas.push(ms); return Promise.resolve(); } });
+  assert.equal(await f('x'), 'ok'); assert.equal(n, 3); assert.deepEqual(esperas, [250, 1000]);
+  let m = 0; await assert.rejects(comRetentativa(async () => { m++; throw new Error('HTTP 404'); }, { espera: () => Promise.resolve() })('x'), /404/); assert.equal(m, 1);
+  let k = 0; await assert.rejects(comRetentativa(async () => { k++; throw new AuthError('HTTP 401'); }, { espera: () => Promise.resolve() })('x'), AuthError); assert.equal(k, 1);
+  let z = 0; await assert.rejects(comRetentativa(async () => { z++; throw new Error('HTTP 500'); }, { espera: () => Promise.resolve() })('x'), /500/); assert.equal(z, 3);
 });
