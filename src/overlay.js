@@ -110,8 +110,13 @@
 
   const aberto = () => !v.hidden;
   // volta = { k, id, corrigir }: quem veio do "Ver no portal" volta para a mesma linha (e, se pediu, a correção dela abre com a confirmação de sempre)
+  // 0.45.14 (Josué 02/12/2026: "ainda não ta fazendo o que pedi"): quem conferiu o item no Onvio e volta à extensão pela bolinha, pelo ícone ou por Alt+Shift+O
+  // (e não pelo botão Voltar da barra) também cai na mesma tela e no mesmo arquivo, com a confirmação do renomear aberta. Vale por 20 min e uma vez.
+  let ultimoVer = null;
   function abrir(volta) {
     if (!vivo()) return avisarOrfao();
+    if (!volta && ultimoVer && Date.now() - ultimoVer.em < 20 * 60e3 && ultimoVer.id) volta = { k: ultimoVer.k, id: ultimoVer.id, corrigir: !!ultimoVer.rascunho };
+    ultimoVer = null;
     esconderBarra();
     if (!frame) {
       frame = document.createElement('iframe');
@@ -917,6 +922,7 @@
     // 0.45.6 (Josué 02/12/2026: "voltou a sair da tela que eu tava"): em TODO pedido a extensão fica na frente, na tela em que a pessoa estava, até o Onvio de baixo
     // estar pronto; só então sai (liberarCobertura). Nada de sair antes de a tela do Onvio estar à mostra.
     origemCamada = alvo.origem || '';
+    ultimoVer = { k: alvo.k, id: alvo.id, rascunho: !!alvo.rascunho, em: Date.now() };
     if (alvo.ficar) { /* fica como está */ } else mostrarCobertura('Abrindo o Onvio…', true);
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
@@ -935,7 +941,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; ultimoVer = { k: a.k, id: a.id, rascunho: !!a.rascunho, em: Date.now() }; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
