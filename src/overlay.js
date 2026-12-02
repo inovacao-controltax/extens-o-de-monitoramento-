@@ -182,7 +182,7 @@
   // Tela de espera por cima do Onvio (Josué, 30/11/2026: "a extensão só vai sair quando o Onvio de baixo estiver com a tela nas configurações,
   // mas sem ter enviado"): enquanto a camada prepara o rascunho (recarrega, vai ao item, abre o renomear ou a tela do analista, já no padrão),
   // esta tela cobre o Onvio e mostra o passo; sai quando está pronto, quando algo falha (aí o quadro diz o quê), em 75 s ou pelo botão.
-  let tCobertura = null, cobrindoCamada = false;
+  let tCobertura = null, cobrindoCamada = false, origemCamada = '';
   // o aviso de carregando no vão entre o título do painel e os setores, perto dos setores (o painel diz onde um termina e o outro começa); sem folga
   // suficiente ou sem a medida, fica no lugar do CSS (ao lado dos setores, ou embaixo do cabeçalho em tela estreita)
   // o passo atual vai na dica do anel (e no texto para leitor de tela); clicar no anel mostra o Onvio na hora
@@ -216,7 +216,7 @@
   function garantirCamada() {
     if (!vivo()) return;
     const cortina = temCortina();
-    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; if (cortina) frame.style.opacity = '0'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1'); v.appendChild(frame); }
+    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; if (cortina) frame.style.opacity = '0'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1' + (origemCamada ? '&origem=' + encodeURIComponent(origemCamada) : '')); v.appendChild(frame); }
     if (cortina) { cv.style.visibility = 'hidden'; clearTimeout(tCortina); tCortina = setTimeout(tirarCortina, 8000); }
     v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
   }
@@ -332,12 +332,13 @@
     else if (barra.el && a.k === 'notificacoes' && a.roteiro === 'notif' && !barra.abriu) { barra.abriu = true; abrirTelaDaPessoa(); }
     else if (barra.el && a.k === 'nomenclatura' && a.rascunho && !barra.abriuRasc) { barra.abriuRasc = true; abrirRascunho(); }
     else if (barra.el && !barra.telaPessoa && !barra.rascunho) estadoBusca('ok', barra.pagina ? `Em destaque na página ${barra.pagina} da lista (contorno azul).` : 'Em destaque na tela (contorno azul).');
-    else if (Date.now() - barra.t0 > 20000) {
-      // desistiu: para de varrer a tela (varrer sem parar deixava a leitura do Onvio lenta) e diz o que viu
-      if (laco) { clearInterval(laco); laco = null; }
+    else if (Date.now() - barra.t0 > 60000 && !barra.desistiu) {
+      // 0.45.6: o Onvio pesado pode demorar mais de 20 s para desenhar a lista (diagnóstico de 02/12/2026: o item apareceu depois que a busca desistiu).
+      // Só avisa depois de 60 s e continua procurando devagar (a rodada mede o próprio custo, `leve`), por até 5 min: se o item aparecer, ele é achado.
+      barra.desistiu = true;
       estadoBusca('no', `Não apareceu nesta tela: role a lista ou procure pelo nome${a.copiado ? ' (já copiado: Ctrl+V na busca do Onvio)' : ''}.${barra.diag || a.k === 'notificacoes' ? ` [${[barra.diag, a.k === 'notificacoes' ? parecidoNaTela(a.destaque) : ''].filter(Boolean).join('; ')}]` : ''}`);
       mostrarDiagnostico();
-    }
+    } else if (barra.desistiu && Date.now() - barra.t0 > 300000 && laco) { clearInterval(laco); laco = null; }
     else estadoBusca('', 'Procurando na tela do Onvio…');
   }
   // "Copiar diagnóstico" (0.37.11): quando não acha, o quadro oferece copiar o que a camada viu na tela, para corrigir sem adivinhar.
@@ -911,7 +912,10 @@
     const alvo = ver.alvoSeguro(bruto); if (!alvo) return;
     // com rascunho ou tela já no padrão, a extensão FICA aberta (com o aviso de carregando) e só sai quando a tela de baixo está pronta
     // alvo.ficar (0.45.4): a extensão não sai da frente; o Onvio vai até o item por baixo e a barra aparece quando a pessoa fecha a extensão
-    if (alvo.ficar) { /* fica como está */ } else if (alvo.padrao || alvo.rascunho) mostrarCobertura('Abrindo o Onvio…', true); else fechar();
+    // 0.45.6 (Josué 02/12/2026: "voltou a sair da tela que eu tava"): em TODO pedido a extensão fica na frente, na tela em que a pessoa estava, até o Onvio de baixo
+    // estar pronto; só então sai (liberarCobertura). Nada de sair antes de a tela do Onvio estar à mostra.
+    origemCamada = alvo.origem || '';
+    if (alvo.ficar) { /* fica como está */ } else mostrarCobertura('Abrindo o Onvio…', true);
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
     // vai direto, sem perguntar (Josué, 27/11/2026: "nada ainda"): se uma leitura estava andando nesta aba, ela solta a vez ao sair e recomeça depois
@@ -929,7 +933,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { if (a.ficar) abrir({ k: a.k, id: a.id }); else if (a.padrao || a.rascunho) mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
