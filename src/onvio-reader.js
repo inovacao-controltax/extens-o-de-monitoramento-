@@ -675,7 +675,7 @@ export function planoLeitura(base, { agora = Date.now(), equipeIds, minimo = 50,
   if (!base || base.fonte !== 'onvio' || base.parcial || base.lendo || !base.marcas || !Object.keys(base.marcas).length) return { modo: 'inteira', motivo: 'sem-datas' };
   // 0.45.12 (Josué 02/12/2026: "voce tirou o botão de renomear"): leitura guardada sem o identificador do arquivo (docId) não pode ser reaproveitada, senão o Corrigir fica
   // sem botão para sempre; lê tudo de novo (uma vez) e os identificadores voltam
-  if ((base.docs || []).some(d => d && (!d.docId || !d.pastaId))) return { modo: 'inteira', motivo: 'sem-identificador' };
+  if ((base.docs || []).some(d => d && d.arquivo && (!d.docId || !d.pastaId))) return { modo: 'inteira', motivo: 'sem-identificador' };
   const horas = datasProvadas(base.confere) ? 7 * 24 : 24;
   if (!base.inteiraEm || agora - base.inteiraEm >= horas * 36e5) return { modo: 'conferir', motivo: 'inteira-velha' };
   if (base.confere && base.confere.diferentes > 0) return { modo: 'conferir', motivo: 'diferenca' };

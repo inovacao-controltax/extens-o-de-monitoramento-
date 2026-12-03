@@ -17,7 +17,7 @@ export async function rodarHistorico() {
     const r = await st().get(['monitor-notificacoes', 'monitor-solicitacoes', 'monitor-gestta', 'monitor-demanda', 'monitor-pastas-modelo', CHAVE_HIST]);
     const notif = r['monitor-notificacoes'] || null, solic = r['monitor-solicitacoes'] || null, h = r[CHAVE_HIST] || null;
     const gest = r['monitor-gestta'] || null, dem = r['monitor-demanda'] || null, modelo = r['monitor-pastas-modelo'] || null;
-    const real = snap && snap.fonte === 'onvio' && !snap.lendo && snap.qualidade && snap.qualidade.lidas > 0;
+    const real = snap && snap.fonte === 'onvio' && !snap.lendo && !snap.parcial && snap.qualidade && snap.qualidade.lidas > 0;
     const fontes = [real ? Math.max(snap.coletadoEm || 0, snap.rapidaEm || 0) : 0, notif ? notif.em : 0, solic ? solic.em : 0, (cfg.trained || []).length, cfg.diasSemEnvio, JSON.stringify(cfg.silenciadas || []), gest ? gest.coletadoEm : 0, dem ? dem.em : 0, modelo ? modelo.em : 0].join('|');
     if (h && h.fontes === fontes) return;                       // nada mudou desde a última conta
     const prontos = new Set();

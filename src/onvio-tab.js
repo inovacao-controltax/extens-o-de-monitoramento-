@@ -90,9 +90,11 @@ export async function lerDocumento(pastaId, docId) {
         try {
           let r = await fetch(u, { credentials: 'include' }), ct = r.headers.get('content-type') || '';
           if (r.ok && /json/i.test(ct)) {
-            const j = await r.json().catch(() => null), d = j && (j.downloadUrl || j.url);
-            if (!d || !/^https:\/\/([a-z0-9-]+\.)*onvio\.com\.br\//i.test(d)) return { status: 415, ct };
-            r = await fetch(d, { credentials: 'include' }); ct = r.headers.get('content-type') || '';
+            const j = await r.clone().json().catch(() => null), d = j && (j.downloadUrl || j.url);
+            if (d) {      // 0.45.20: só é envelope se tiver o endereço; um JSON qualquer segue como arquivo
+              if (!/^https:\/\/([a-z0-9-]+\.)*onvio\.com\.br\//i.test(d)) return { status: 415, ct };
+              r = await fetch(d, { credentials: 'include' }); ct = r.headers.get('content-type') || '';
+            }
           }
           if (!r.ok) return { status: r.status, ct };
           const b = new Uint8Array(await r.arrayBuffer());

@@ -67,12 +67,12 @@ export async function corrigirNotificacoes(itens, alvo, { ler, escrever, parar, 
     for (const s of SERVICOS) {
       const p = pedidoNotif(s, it.contato, alvo);
       if (!notifPermitida(p)) break;
-      const r = await escrever(p);
+      let r; try { r = await escrever(p); } catch (e) { r = { status: 0 }; }      // 0.45.20: aba fechada no meio não perde o que já foi feito
       if (r && r.status >= 200 && r.status < 300) ok++;
       else { if (r && (r.status === 401 || r.status === 403)) negado = true; break; }
     }
     if (ok === SERVICOS.length) { feitos.push({ nome: it.nome, contato: it.contato, antes, depois: { ...alvo } }); seguidos = 0; }
-    else if (ok > 0) { feitos.push({ nome: it.nome, contato: it.contato, antes, depois: { ...alvo }, parcial: true }); falha('parcial'); }
+    else if (ok > 0) { feitos.push({ nome: it.nome, contato: it.contato, antes, depois: { ...alvo }, parcial: true }); falha('parcial'); if (negado) { parou = 'sem-permissao'; break; } }      // 0.45.20: recusa depois de gravar metade também para a rodada
     else if (negado) { falha('sem-permissao'); parou = 'sem-permissao'; break; }
     else { falha('recusado'); if (++seguidos >= 3) { parou = 'erros'; break; } }
     if (onProgresso) onProgresso({ feito: n, total: itens.length, ok: feitos.length });
@@ -91,7 +91,7 @@ export async function desfazerNotificacoes(feitos, { ler, escrever, parar, onPro
     let atual; try { const d = await ler(urlNotif(f.contato)); atual = (d && (d.data || d)) || {}; } catch (e) { res.falhas.push({ ...f, motivo: 'sem-config' }); continue; }
     if (!igual(atual, f.depois)) { res.falhas.push({ ...f, motivo: 'ja-no-padrao' }); continue; }
     let ok = true;
-    for (const s of SERVICOS) { const p = pedidoNotif(s, f.contato, f.antes); if (!notifPermitida(p)) { ok = false; break; } const r = await escrever(p); if (!(r && r.status >= 200 && r.status < 300)) { ok = false; if (r && (r.status === 401 || r.status === 403)) res.parou = 'sem-permissao'; break; } }
+    for (const s of SERVICOS) { const p = pedidoNotif(s, f.contato, f.antes); if (!notifPermitida(p)) { ok = false; break; } let r; try { r = await escrever(p); } catch (e) { r = { status: 0 }; } if (!(r && r.status >= 200 && r.status < 300)) { ok = false; if (r && (r.status === 401 || r.status === 403)) res.parou = 'sem-permissao'; break; } }
     if (ok) res.feitos.push({ nome: f.nome, contato: f.contato }); else res.falhas.push({ ...f, motivo: 'recusado' });
     if (res.parou) break;
     if (pausaMs) await dorme(pausaMs);

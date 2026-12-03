@@ -10,6 +10,7 @@
   window.__controlMonCamada = true;
 
   const ORIGEM = new URL(chrome.runtime.getURL('')).origin;
+  try { const velho = document.getElementById('controlmon-camada'); if (velho) velho.remove(); } catch (e) { /* sem DOM */ }      // 0.45.20: camada de um script órfão (extensão atualizada) não fica empilhada
   const host = document.createElement('div');
   host.id = 'controlmon-camada';
   host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;inset:0;pointer-events:none;';
@@ -137,7 +138,8 @@
     }, 2000);
     setTimeout(() => { try { frame.focus(); } catch (e) { /* sem foco */ } }, 50);
   }
-  function fechar() { v.hidden = true; b.hidden = !vp.hidden; }
+  // 0.45.20: fechar durante a cobertura (Esc ou olho) solta a cobertura também; antes ficava sem nenhuma tela visível até o limite de 75 s
+  function fechar() { v.hidden = true; if (!cv.hidden) { clearTimeout(tCobertura); cv.hidden = true; cobrindoCamada = false; tirarCortina(); } b.hidden = !vp.hidden; }
   const alternar = () => (aberto() ? fechar() : abrir());
 
   // Clique de verdade (nunca um clique forjado pela página) abre; arrastar só muda a altura (a aba fica sempre na borda direita).
@@ -152,7 +154,8 @@
     b.style.bottom = altura(arr.bt - dy) + 'px';
   });
   b.addEventListener('pointerup', e => {
-    const moveu = arr && arr.mov; b.classList.remove('arr'); arr = null;
+    const tinha = !!arr, moveu = arr && arr.mov; b.classList.remove('arr'); arr = null;
+    if (!tinha) return;      // 0.45.20: soltar o mouse aqui sem ter apertado aqui (arrastar texto) não abre a extensão
     if (moveu) { try { chrome.storage.local.set({ posBolinhaMonitor: { bottom: b.style.bottom } }); } catch (x) { /* sem storage */ } return; }
     if (e.isTrusted) abrir();
   });
@@ -331,6 +334,8 @@
     if (document.hidden) return;                       // aba escondida: não varre a tela (a leitura do Onvio roda nesta mesma aba)
     if (barra.rascunho) return;                        // o rascunho do renomear está em andamento (ou terminou): quem diz o estado é ele
     if (barra.paginando) return;                       // percorrendo as páginas: quem procura (e diz o estado) é a paginação
+    // 0.45.20: o Onvio reaproveita linhas da lista ao reordenar; a linha achada com o nome exato que passou a mostrar outro arquivo é descartada
+    if (barra.el && barra.el.isConnected && barra.nota === 2 && a.k !== 'notificacoes' && !String(barra.el.textContent || '').toLowerCase().includes(String(a.destaque).toLowerCase())) { barra.el = null; barra.rolou = false; }
     if (!barra.el || !barra.el.isConnected) {
       barra.el = acharNaTela(a.destaque, a.k === 'notificacoes', barra.soExato ? 2 : 1);
       barra.nota = barra.el ? acharNaTela.nota : 0;
@@ -349,6 +354,7 @@
       estadoBusca('no', `Não apareceu nesta tela: role a lista ou procure pelo nome${a.copiado ? ' (já copiado: Ctrl+V na busca do Onvio)' : ''}.${barra.diag || a.k === 'notificacoes' ? ` [${[barra.diag, a.k === 'notificacoes' ? parecidoNaTela(a.destaque) : ''].filter(Boolean).join('; ')}]` : ''}`);
       mostrarDiagnostico();
     } else if (barra.desistiu && Date.now() - barra.t0 > 300000 && laco) { clearInterval(laco); laco = null; }
+    else if (barra.desistiu) return;      // 0.45.20: já avisou que não achou; não apaga a mensagem com "Procurando…"
     else estadoBusca('', 'Procurando na tela do Onvio…');
   }
   // "Copiar diagnóstico" (0.37.11): quando não acha, o quadro oferece copiar o que a camada viu na tela, para corrigir sem adivinhar.
@@ -604,7 +610,7 @@
     }
     await esperaMs(300);
     const errado = linhasDoFormulario().filter(l => l.campo in p && l.caixa && estadoCaixa(l.caixa) !== null && estadoCaixa(l.caixa) !== p[l.campo]).length;
-    barra.diagForm = { linhas: linhas.length, trocadas, naoLidas, errado, pares: linhas.filter(l => l.todos || l.somente).length };
+    if (barra) barra.diagForm = { linhas: linhas.length, trocadas, naoLidas, errado, pares: linhas.filter(l => l.todos || l.somente).length };
     posicionar();
     if (!linhas.length || naoLidas === linhas.length) {
       barra.preparando = false;
