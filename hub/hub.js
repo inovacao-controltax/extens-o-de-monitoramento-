@@ -246,7 +246,7 @@ function pedirNomeNovo(l, re) {
     comp.addEventListener('input', () => { const m = /^(0?[1-9]|1[0-2])[-\/. ]?(20\d{2})$/.exec(comp.value.trim()); if (m && !mexeu) nome.value = `${m[1].padStart(2, '0')}-${m[2]} ${base}${ext}`.replace(/\s+/g, ' '); validar(); });
     nome.addEventListener('input', () => { mexeu = true; validar(); });
     const done = v => { ov.classList.remove('open'); document.removeEventListener('keydown', key); if (blobPn) { try { URL.revokeObjectURL(blobPn); } catch (e) { /* nada */ } } resolve(v); };
-    const key = e => { if (e.key === 'Escape') done(null); if (e.key === 'Enter' && !ok.disabled) done(nome.value.trim()); };
+    const key = e => { if (e.key === 'Escape') done(null); if (e.key === 'Enter' && !ok.disabled && e.target === nome) done(nome.value.trim()); };      // 0.45.19: Enter num botão não confirma por cima do clique dele
     document.addEventListener('keydown', key);
     ov.onclick = e => { if (e.target === ov) done(null); };
     ov.querySelector('[data-r="0"]').addEventListener('click', () => done(null));
@@ -311,7 +311,7 @@ const VELHO_H = 6, LIM = 200;   // linhas por tabela de cada vez (a leitura pode
 const real = () => snapEst;      // a coleta estável: a terminada ou, enquanto a nova é lida, a última completa (os números não sobem e descem)
 const lendoSemDados = () => !real() && !!andamento && andamento.estado === 'rodando';   // lendo, ainda sem nenhuma empresa: nunca mostrar os números de exemplo
 const source = () => (real() ? { docs: real().docs, notif: nsnap, solic: ssnap && ssnap.porCnpj, demanda: demandaHub && demandaHub.mapa, pastasModelo: pastasModelo && pastasModelo.nomes, users: (gsnap && gsnap.users) || [], trained: [] } : gsnap ? { docs: [], users: gsnap.users, trained: [] } : lendoSemDados() ? { docs: [], users: [], trained: [] } : SAMPLE);   // Gestta (usuários) entra na Fase 5
-const recompute = () => { snapEst = snapshotEstavel(snap, snapCompleto); R = analyze(source(), cfg); if (nsnap) R.notificacoes = checkNotificacoesOnvio(nsnap, cfg); marcarIcone(); };   // notificações lidas do Onvio valem mesmo sem a coleta das empresas
+const recompute = () => { if (!cfg) return; snapEst = snapshotEstavel(snap, snapCompleto); R = analyze(source(), cfg); if (nsnap) R.notificacoes = checkNotificacoesOnvio(nsnap, cfg); marcarIcone(); };   // notificações lidas do Onvio valem mesmo sem a coleta das empresas
 // Número de pendências no ícone da extensão (só com dados reais)
 function marcarIcone() {
   try { const n = real() ? Object.values(R).reduce((s, l) => s + l.length, 0) : 0; chrome.action.setBadgeText({ text: n ? String(n) : '' }); chrome.action.setBadgeBackgroundColor({ color: '#C2000C' }); } catch (e) { /* fora da extensão */ }
@@ -697,7 +697,7 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Renomeando no Onvio', itens, i => `${i.empresa} · ${i.arquivo}`);
-  const r = await corrigirNomes(itens, { ler, escrever, padrao: re, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await corrigirNomes(itens, { ler, escrever, padrao: re, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
   if (r.feitos.length) { correcoes.rodadas.push({ em: new Date().toISOString(), feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }); await guardarCorrecoes(); await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para }))); }
   const motivo = r.falhas.length ? ` ${r.falhas.length} não alterado${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_FALHA[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
@@ -712,7 +712,7 @@ async function desfazerNomesAgora() {
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Voltando os nomes antigos', rod.feitos.slice().reverse(), f => `${f.empresa} · ${f.para}`);
-  const r = await desfazerNomes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await desfazerNomes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou(); rod.desfeita = true; await guardarCorrecoes();
   if (r.feitos.length) await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para })));
   toast(`${r.feitos.length} arquivo${r.feitos.length === 1 ? '' : 's'} de volta ao nome antigo.${r.falhas.length ? ` ${r.falhas.length} já não tinham o nome novo.` : ''}`, r.feitos.length ? 'ok' : 'warn');
@@ -762,7 +762,7 @@ async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = n
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Enviando para a lixeira do Onvio', itens, i => `${i.empresa} · ${i.pasta}`);
-  const r = await enviarPastasParaLixeira(itens, { incluirConteudo: conteudo, ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await enviarPastasParaLixeira(itens, { incluirConteudo: conteudo, ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
   if (r.feitos.length) { correcoesPastas.rodadas = [...correcoesPastas.rodadas, { em: new Date().toISOString(), nome: nome === null ? '(todas as vazias)' : nome, comConteudo: !!conteudo, feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }].slice(-20); try { await chrome.storage.local.set({ 'monitor-correcoes-pastas': correcoesPastas }); } catch (e) { /* o registro é só para consulta */ } await aplicarPastasNaLeitura(r.feitos.map(f => f.pastaId)); }
   const motivo = r.falhas.length ? ` ${r.falhas.length} não enviada${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_PASTA[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
@@ -843,7 +843,7 @@ async function tirarPermAgora(botao, soId = null) {
   let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Tirando a permissão no Gestta', itens, i => i.nome);
-  const r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
   if (r.feitos.length) {
     correcoesPerm.rodadas = [...correcoesPerm.rodadas, { em: new Date().toISOString(), permissao: codigo, feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }];
@@ -861,7 +861,7 @@ async function devolverPermAgora() {
   let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Devolvendo a permissão no Gestta', rod.feitos.slice().reverse(), f => f.nome);
-  const r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou(); rod.desfeita = true; await guardarPerm();
   if (r.feitos.length) await aplicarPermNaLeitura(r.feitos.map(f => f.id), true);
   toast(`Permissão devolvida a ${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'}.${r.falhas.length ? ` ${r.falhas.length} não foram mexidos: ${MOTIVOS_PERM[r.falhas[0].motivo] || r.falhas[0].motivo}.` : ''}`, r.feitos.length ? 'ok' : 'warn');
@@ -900,7 +900,7 @@ async function corrigirNotifAgora(botao, soContato = null) {
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Colocando no padrão de notificações', itens, i => i.nome);
-  const r = await corrigirNotificacoes(itens.map(i => ({ nome: i.nome, contato: i.contato, diferencas: i.motivo })), alvo, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await corrigirNotificacoes(itens.map(i => ({ nome: i.nome, contato: i.contato, diferencas: i.motivo })), alvo, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
   if (r.feitos.length) {
     const dif = new Map(itens.map(i => [i.contato, i.motivo]));
@@ -926,7 +926,7 @@ async function desfazerNotifAgora() {
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Voltando as notificações', rod.feitos.slice().reverse(), f => f.nome);
-  const r = await desfazerNotificacoes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo });
+  let r; try { r = await desfazerNotificacoes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou(); rod.desfeita = true;
   try { await chrome.storage.local.set({ 'monitor-correcoes-notif': correcoesNotif }); } catch (e) { /* só o registro */ }
   if (r.feitos.length) { const antes = new Map(rod.feitos.map(f => [f.contato, f.antes])); await aplicarNotifNaLeitura(r.feitos.map(f => ({ contato: f.contato, cfg: antes.get(f.contato) })), null, true); }
@@ -1008,6 +1008,7 @@ function hojeHtml() {
 
 function render(animar = false) {
   if (sujo) { sujo = false; recompute(); }      // dados chegaram enquanto a tela esperava: as contas são refeitas só agora
+  if (!animar && (state.view === 'config' || state.view === 'coleta') && ($('cfgRoot') || $('coletaRoot'))) return renderNav();      // 0.45.19: uma rodada em segundo plano não apaga o rascunho das Configurações nem solta a Coleta em andamento
   if (state.view === 'config') {
     $('title').textContent = 'Configurações';
     $('sub').textContent = 'Padrões e listas usados nas verificações';
@@ -1092,7 +1093,7 @@ function fecharVerAqui() {
   if (verAberto && verAberto.blob) { try { URL.revokeObjectURL(verAberto.blob); } catch (e) { /* nada */ } }
   verAberto = null; document.removeEventListener('keydown', escVerAqui); document.body.classList.remove('com-ver');
 }
-const escVerAqui = e => { if (e.key === 'Escape' && !document.querySelector('.modal-ov, dialog[open]')) fecharVerAqui(); };
+const escVerAqui = e => { if (e.key === 'Escape' && !document.querySelector('#overlay.open, dialog[open]')) fecharVerAqui(); };
 function conteudoVerAqui(k, r) {
   const docs = (real() && real().docs) || [];
   if (k === 'nomenclatura') {
@@ -1325,7 +1326,7 @@ const marcarSujo = () => { sujo = true; };
 ['pointerdown', 'wheel', 'keydown', 'touchstart'].forEach(t => window.addEventListener(t, () => { mexeuEm = Date.now(); }, { passive: true, capture: true }));
 function ocupada() {
   if (Date.now() - mexeuEm < 1200) return true;                                          // acabou de clicar, rolar ou digitar
-  if (document.querySelector('.modal-ov, .modal, dialog[open]')) return true;                         // janela de confirmação aberta
+  if (document.querySelector('#overlay.open, dialog[open]')) return true;                         // janela de confirmação aberta
   const a = document.activeElement;
   if (a && a !== $('search') && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('view').contains(a)) return true;
   const sel = window.getSelection && window.getSelection();
