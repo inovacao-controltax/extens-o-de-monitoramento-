@@ -32,9 +32,16 @@ test('manifesto: o que a página do Onvio carrega da extensão está liberado (w
   for (const f of ['hub/hub.html', 'hub/logo.svg']) assert.ok(lib.some(p => p === f || (p.endsWith('/*') && f.startsWith(p.slice(0, -1)))), f + ' não está liberado');
 });
 
+test('web_accessible_resources: só o quadro do painel, o logo e os módulos que a camada importa', () => {
+  const lib = (manifesto.web_accessible_resources || []).flatMap(r => r.resources);
+  assert.deepEqual([...lib].sort(), ['hub/hub.html', 'hub/logo.svg', 'src/*']);
+  assert.ok(!lib.includes('hub/*'), 'hub/* inteiro não pode ficar acessível às páginas do Onvio e do Gestta');
+});
+
 test('permissões: nada além do que a extensão usa; hosts só dos sistemas do escritório', () => {
   assert.deepEqual([...manifesto.permissions].sort(), ['alarms', 'scripting', 'storage', 'tabs', 'unlimitedStorage']);
-  assert.deepEqual([...manifesto.host_permissions].sort(), ['https://app.gestta.com.br/*', 'https://claude.ai/*', 'https://onvio.com.br/*']);
+  // 0.45.26: claude.ai só recebe o script da ponte (content_scripts); não precisa de permissão de host, e as abas dele são achadas pela permissão `tabs`
+  assert.deepEqual([...manifesto.host_permissions].sort(), ['https://app.gestta.com.br/*', 'https://onvio.com.br/*']);
   assert.ok(!(manifesto.host_permissions || []).some(h => /<all_urls>|\*:\/\/\*\/|https:\/\/\*\//.test(h)), 'host amplo demais');
 });
 

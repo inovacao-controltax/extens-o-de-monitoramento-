@@ -7,7 +7,9 @@
   'use strict';
   if (window.__monitorPonteTreinados) return;
   window.__monitorPonteTreinados = true;
-  const MEMORIA_MS = 6 * 3600 * 1000;
+  // 0.45.26: a prova de que a janela é o Hub vale 60 s (antes 6 h); passado isso, a ponte refaz o desafio ANTES de mandar o código de pareamento
+  // (uma janela que mudou de conteúdo nesse tempo não recebe o código)
+  const MEMORIA_MS = 60 * 1000;
   let hub = null;                     // { win, em }
   const desafios = new Map();         // nonce -> { win, ate }
   const pendentes = new Map();        // id -> função que recebe a resposta
@@ -40,7 +42,7 @@
       const token = await codigo();
       if (token && d.prova && d.prova === await hmacHex(token, String(d.nonce))) hub = { win: e.source, em: Date.now() };
     } else if (d.tipo === 'consultaAck') {
-      const r = pendentes.get(String(d.id)); if (r) { pendentes.delete(String(d.id)); r(d); }
+      const p = pendentes.get(String(d.id)); if (p && p.win === e.source) { pendentes.delete(String(d.id)); p.r(d); }      // só a janela que recebeu a consulta responde
     }
   });
   const pedirAviso = () => { try { document.querySelectorAll('iframe').forEach(f => { try { desafiar(f.contentWindow); } catch (e) { /* quadro fechado */ } }); } catch (e) { /* sem DOM ainda */ } };
@@ -48,6 +50,7 @@
   async function acharHub() {
     for (let i = 0; i < 12; i++) {
       if (hub && Date.now() - hub.em < MEMORIA_MS) return hub;
+      hub = null;      // prova vencida: desafia de novo
       pedirAviso(); await espera(500);
     }
     return null;
@@ -58,7 +61,7 @@
     const h = await acharHub();
     if (!h) return { ok: false, motivo: 'sem-hub' };
     const id = novoNonce();
-    const resposta = new Promise(r => { pendentes.set(id, r); setTimeout(() => { if (pendentes.delete(id)) r({ ok: false, motivo: 'sem-resposta' }); }, 20000); });
+    const resposta = new Promise(r => { pendentes.set(id, { r, win: h.win }); setTimeout(() => { if (pendentes.delete(id)) r({ ok: false, motivo: 'sem-resposta' }); }, 20000); });
     try { h.win.postMessage(Object.assign({ ctlhub: 1, de: 'ext', tipo: 'consulta', acao, id, token }, extra || {}), '*'); } catch (e) { hub = null; return { ok: false, motivo: 'sem-hub' }; }
     const r = await resposta;
     if (!r.ok && (r.motivo === 'token')) hub = null;

@@ -146,8 +146,8 @@ export function janelaAtiva(hoje = new Date()) {
 }
 
 async function emParalelo(tarefas, n) {
-  const out = new Array(tarefas.length); let i = 0;
-  await Promise.all(Array.from({ length: Math.min(n, tarefas.length) }, async () => { while (i < tarefas.length) { const k = i++; out[k] = await tarefas[k](); } }));
+  const out = new Array(tarefas.length); let i = 0, abortado = false;      // 0.45.26: uma tarefa que falha para as outras (antes seguiam lendo e batendo 401)
+  await Promise.all(Array.from({ length: Math.min(n, tarefas.length) }, async () => { while (i < tarefas.length && !abortado) { const k = i++; try { out[k] = await tarefas[k](); } catch (e) { abortado = true; throw e; } } }));
   return out;
 }
 
@@ -163,7 +163,7 @@ export async function lerFuncionarios(leitor, { campo = '', permissao = '', paus
   const ativos = funcionarios.filter(f => f.ativo);
   let feito = 0, campoUsado = campo, achados = [];
   const vistas = new Set(), temPerm = new Map();      // id -> só o sim/não da permissão escolhida (decidido no fim, quando todas as permissões já foram vistas)
-  const q = { funcionarios: ativos.length, detalhesLidos: 0, falhas: 0, semCampo: 0, semContagem: 0, todosZero: false };
+  const q = { funcionarios: ativos.length, detalhesLidos: 0, falhas: 0, recusados: 0, semCampo: 0, semContagem: 0, todosZero: false };
   const users = await emParalelo(ativos.map(f => async () => {
     const u = { id: f.id, nome: f.nome, email: f.email, setor: f.setores.join(', '), role: f.role, admin: ehAdministrador(f), tarefasAtivas: null, notificaTarefa: null, anexaNaoReconhecido: null };
     try {
@@ -175,13 +175,14 @@ export async function lerFuncionarios(leitor, { campo = '', permissao = '', paus
       if (cands.length && !achados.length) achados = cands.map(c => c.caminho);
       if (campoUsado) u.notificaTarefa = valorNoCaminho(det, campoUsado);
       if (u.notificaTarefa === null) q.semCampo++;
-    } catch (e) { if (e instanceof AuthError) throw e; q.falhas++; }
+    } catch (e) { if (e instanceof AuthError && !/403/.test(e.message)) throw e; q.falhas++; if (e instanceof AuthError) q.recusados++; }      // 0.45.26: 403 no cadastro de UMA pessoa deixa só ela de fora (antes derrubava a leitura inteira)
     try { u.tarefasAtivas = await contarTarefasAtivas(leitor, f.id, janela); if (u.tarefasAtivas === null) q.semContagem++; }
-    catch (e) { if (e instanceof AuthError) throw e; q.falhas++; }
+    catch (e) { if (e instanceof AuthError && !/403/.test(e.message)) throw e; q.falhas++; if (e instanceof AuthError) q.recusados++; }
     if (onProgresso) onProgresso({ feito: ++feito, total: ativos.length });
     if (pausa) await pausa(60);
     return u;
   }), paralelo);
+  if (ativos.length && q.detalhesLidos === 0 && q.recusados >= ativos.length) throw new AuthError('O Gestta recusou o cadastro de todos os funcionários (HTTP 403): o seu acesso não inclui esta leitura.');      // recusa geral é falta de acesso, não de uma pessoa
   // Todos com 0 tarefas e vários funcionários: quase certo que o Gestta está escondendo as tarefas (usuário sem departamento).
   q.todosZero = users.length >= 5 && users.every(u => u.tarefasAtivas === 0);
   // a permissão só é escolhida depois de ver as de todos (quem não tem nenhuma ligada também é lido); a lista de cada um não sai daqui
