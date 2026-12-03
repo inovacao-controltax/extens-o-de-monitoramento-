@@ -80,6 +80,7 @@ export function resumoDoDia(h, now = new Date()) {
 
 /** CSV (separador ;, com BOM para o Excel abrir em UTF-8). linhas: arrays de texto. */
 export function paraCsv(linhas) {
-  const cel = v => { const t = String(v ?? '').replace(/\r?\n/g, ' '); return /[;"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
+  const cel = v => { let t = String(v ?? '').replace(/\r?\n/g, ' '); if (/^[=+\-@\t]/.test(t) && !/^-?\d+([.,]\d+)?$/.test(t)) t = "'" + t;      // 0.45.19: texto que o Excel leria como fórmula (nome de arquivo vindo do cliente)
+   return /[;"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; };
   return '﻿' + linhas.map(l => l.map(cel).join(';')).join('\r\n') + '\r\n';
 }
