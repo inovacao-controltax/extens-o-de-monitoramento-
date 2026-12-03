@@ -1,4 +1,6 @@
 // Abre o hub POR CIMA do Onvio (camada) quando a guia de agora é do Onvio; fora dele, numa guia própria.
+import { textoErro } from './erros.js';
+import { registrarErro } from './registro-erros.js';
 import { leituraPermitida } from './onvio-reader.js';
 import { alvoSeguro, CHAVE_VER } from './ver-portal.js';
 import { ligarAvisos } from './avisos-sw.js';
@@ -46,7 +48,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
       await chrome.storage.local.set({ [CHAVE_VER]: { alvo, em: Date.now() } });
       if (aba) { await chrome.tabs.update(aba.id, { url: alvo.url }); await mostrar(aba); } else await chrome.tabs.create({ url: alvo.url });
       responder({ ok: true });
-    } catch (e) { responder({ ok: false, msg: String(e && e.message || e) }); }
+    } catch (e) { registrarErro('ver-no-portal', e), responder({ ok: false, msg: textoErro(e) }); }
   })();
   return true;
 });
@@ -82,7 +84,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         try { const r = await chrome.tabs.sendMessage(a.id, { tipo: 'hub-treinados' }); if (r && r.ok) return responder(r); if (r) ultimo = r; } catch (e) { /* aba sem a ponte: recarregar (F5) */ }
       }
       responder(ultimo);
-    } catch (e) { responder({ ok: false, motivo: 'erro', mensagem: String(e && e.message || e).slice(0, 160) }); }
+    } catch (e) { registrarErro('servico', e), responder({ ok: false, motivo: 'erro', mensagem: textoErro(e).slice(0, 240) }); }
   })();
   return true;
 });
@@ -102,7 +104,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         try { const r = await chrome.tabs.sendMessage(a.id, { tipo: 'hub-contatos', raiz }); if (r && r.ok) return responder(r); if (r) ultimo = r; } catch (e) { /* aba sem a ponte: recarregar (F5) */ }
       }
       responder(ultimo);
-    } catch (e) { responder({ ok: false, motivo: 'erro', mensagem: String(e && e.message || e).slice(0, 160) }); }
+    } catch (e) { registrarErro('servico', e), responder({ ok: false, motivo: 'erro', mensagem: textoErro(e).slice(0, 240) }); }
   })();
   return true;
 });
@@ -120,7 +122,7 @@ chrome.runtime.onMessage.addListener((msg, sender, responder) => {
         try { const r = await chrome.tabs.sendMessage(a.id, { tipo: 'hub-demanda' }); if (r && r.ok) return responder(r); if (r) ultimo = r; } catch (e) { /* aba sem a ponte: recarregar (F5) */ }
       }
       responder(ultimo);
-    } catch (e) { responder({ ok: false, motivo: 'erro', mensagem: String(e && e.message || e).slice(0, 160) }); }
+    } catch (e) { registrarErro('servico', e), responder({ ok: false, motivo: 'erro', mensagem: textoErro(e).slice(0, 240) }); }
   })();
   return true;
 });

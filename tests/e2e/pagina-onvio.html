@@ -1,0 +1,33 @@
+<html><head><meta charset="utf-8"><style>body{font:14px Arial;margin:0}header{background:#2b2b2b;color:#fff;padding:14px 20px}#app{padding:16px 20px}.bar{margin:10px 0;display:flex;gap:10px;position:relative}ul{display:none;position:absolute;top:30px;left:200px;background:#fff;border:1px solid #888;list-style:none;margin:0;padding:4px 0;z-index:5}ul.on{display:block}li{padding:6px 14px;cursor:pointer}.dlg{position:fixed;left:300px;top:200px;background:#fff;border:2px solid #555;padding:20px;z-index:50}</style></head><body><header>Onvio Gestão (simulado)</header><div id="app"></div><script>
+// linhas como COMPONENTES com conteúdo escondido (shadow DOM), caixa desenhada sem input (div com classe "p-checkbox-box" que ganha "p-highlight"
+// quando marcada), cabeçalho com a caixa de "marcar todos", e a lista se reordena depois de carregar reaproveitando as linhas
+var ARQ = ['Recibo_DCTFWeb.pdf', 'Recibo_x_092026.pdf', '2026-10 Folha.pdf'];
+window.__log = [];
+class XLinha extends HTMLElement { constructor() { super(); this.r = this.attachShadow({ mode: 'open' });
+  this.r.innerHTML = '<style>.l{display:flex;align-items:center;gap:28px;height:30px;padding:0 10px;border-bottom:1px solid #ddd}.p-checkbox-box{width:16px;height:16px;border:1px solid #333;display:inline-block}.p-highlight{background:#2a6}</style><div class="l"><div class="p-checkbox-box"></div><a class="n" href="#"></a><span>10 KB</span></div>';
+  this.box = this.r.querySelector('.p-checkbox-box'); this.box.onclick = () => this.box.classList.toggle('p-highlight'); }
+  set nome(n) { this.r.querySelector('.n').textContent = n; } get nome() { return this.r.querySelector('.n').textContent; } get marcada() { return this.box.classList.contains('p-highlight'); } }
+customElements.define('x-linha', XLinha);
+function draw() {
+  var app = document.getElementById('app'); app.innerHTML = 'Carregando…';
+  setTimeout(function () {
+    app.innerHTML = '<div class="bar"><button>Novo</button><button>Upload</button><button id="ger">Gerenciar ▾</button><ul id="menu"><li data-a="Renomear">Renomear</li><li data-a="Mover">Mover</li><li data-a="Excluir">Excluir</li></ul></div><div style="display:flex;gap:28px;padding:6px 10px;border-bottom:2px solid #333"><div id="todos" class="p-checkbox-box" style="width:16px;height:16px;border:1px solid #333"></div><b>Nome</b></div><div id="g"></div>';
+    var g = document.getElementById('g'); ARQ.forEach(function (n) { var l = document.createElement('x-linha'); l.nome = n; g.appendChild(l); });
+    setTimeout(function () { var ls = g.querySelectorAll('x-linha'); ls[0].nome = '2026-10 Folha.pdf'; ls[2].nome = 'Recibo_DCTFWeb.pdf'; }, 1500);
+    document.getElementById('ger').onclick = function () { document.getElementById('menu').classList.toggle('on'); };
+    var lis = document.querySelectorAll('#menu li');
+    for (var k = 0; k < lis.length; k++) lis[k].onclick = function () {
+      window.__log.push(this.dataset.a); document.getElementById('menu').classList.remove('on');
+      if (this.dataset.a !== 'Renomear') return;
+      var ls = g.querySelectorAll('x-linha'), sel = null; for (var c = 0; c < ls.length; c++) if (ls[c].marcada) sel = ls[c];
+      window.__sel = sel ? sel.nome : null; if (!sel) return;
+      var d = document.createElement('div'); d.className = 'dlg'; d.id = 'dlg';
+      d.innerHTML = '<h3>Renomear</h3><label>Nome*</label><br><input id="nn" value="' + sel.nome.replace(/\.[a-z]+$/, '') + '" style="width:260px"><div style="margin-top:14px"><button id="ok">RENOMEAR</button> <button id="cancel">CANCELAR</button></div>';
+      document.body.appendChild(d);
+      d.querySelector('#ok').onclick = function () { window.__ok = (window.__ok || 0) + 1; d.remove(); };
+      d.querySelector('#cancel').onclick = function () { window.__cancel = (window.__cancel || 0) + 1; d.remove(); };
+    };
+  }, 700);
+}
+draw();
+</script></body></html>

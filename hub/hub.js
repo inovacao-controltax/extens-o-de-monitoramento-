@@ -19,6 +19,8 @@ import { tirarPermissao, devolverPermissao, MOTIVOS_PERM } from '../src/gestta-p
 import { criarLeitorGestta, criarEscritorGestta } from '../src/gestta-tab.js';
 import { lerPermissoes, mesclarPermissoes } from '../src/gestta-reader.js';
 import { garantirAba, avisoAba, acharAba, SISTEMAS } from '../src/abas.js';
+import { textoErro, explicarErro } from '../src/erros.js';
+import { registrarErro } from '../src/registro-erros.js';
 import { CHAVE_HIST, naoVistas, marcarVistas, evolucao, paraCsv, resumoDoDia } from '../src/historico.js';
 
 const $ = id => document.getElementById(id);
@@ -136,7 +138,7 @@ async function verNoPortal(ch) {
   if (alvo.k === 'notificacoes' && alvo.destaque) alvo.copiado = await copiarTexto(alvo.destaque);      // para colar na busca das notificações do Onvio
   const pai = (location.ancestorOrigins && location.ancestorOrigins[0]) || '';
   if (camada && pai === 'https://onvio.com.br') return parent.postMessage({ tipo: 'controlmon-ver', alvo }, pai);
-  let r; try { r = await chrome.runtime.sendMessage({ tipo: 'ver-no-portal', alvo }); } catch (e) { r = { ok: false, msg: String(e && e.message || e) }; }
+  let r; try { r = await chrome.runtime.sendMessage({ tipo: 'ver-no-portal', alvo }); } catch (e) { r = { ok: false, msg: textoErro(e) }; }
   if (!r || !r.ok) toast((r && r.msg) || 'Não deu para mostrar no Onvio.', 'warn');
 }
 // Volta do Onvio para a mesma linha (e, com "Voltar e corrigir", a correção dela abre pedindo a confirmação de sempre).
@@ -205,7 +207,7 @@ async function arquivoNoElemento(alvo, r) {
       : tipo === 'imagem' ? `<img class="ver-img" alt="${esc(r.arquivo)}" src="${blob}">`
       : `<p class="note-txt">Este tipo de arquivo não abre aqui. <a href="${blob}" download="${esc(r.arquivo)}">Baixar o arquivo</a></p>`;
     return blob;
-  } catch (e) { if (alvo.isConnected) alvo.innerHTML = `<p class="note-txt falhou">Não deu para abrir o arquivo aqui: ${esc(motivoAmigavel(String(e && e.message || e)))}.</p>`; return ''; }
+  } catch (e) { if (alvo.isConnected) alvo.innerHTML = `<p class="note-txt falhou">Não deu para abrir o arquivo aqui. ${esc(textoErro(e))}</p>`; return ''; }
 }
 // Janela para o arquivo sem competência: a pessoa digita a competência e confere o nome novo (pode ajustar). Nada é chutado.
 function pedirNomeNovo(l, re) {
@@ -422,7 +424,7 @@ async function lerPermAgora(silencioso = false) {
     const atual = (await chrome.storage.local.get('monitor-gestta'))['monitor-gestta'];
     gsnap = mesclarPermissoes(atual, r); erroPerm = ''; await chrome.storage.local.set({ 'monitor-gestta': gsnap });
     if (!silencioso) toast(`Permissões lidas no Gestta agora: ${r.funcionarios.filter(f => !f.admin && f.anexaNaoReconhecido).length} com a permissão.`);
-  } catch (e) { erroPerm = String(e && e.message || e); if (!silencioso) toast(erroPerm, 'warn'); }
+  } catch (e) { registrarErro('permissoes', e); erroPerm = textoErro(e); if (!silencioso) toast(erroPerm, 'warn'); }
   finally { lendoPerm = false; recompute(); renderNav(); render(false); }
 }
 // Qual permissão está sendo comparada, para dar para conferir (o nome interno do Gestta ainda não foi confirmado: 0.41.0 acha pelo nome).
@@ -636,7 +638,8 @@ function emDiaHtml() {
 function motivoAmigavel(msg) {
   const t = String(msg || '');
   if (/HTTP 40[13]/.test(t) && !/HTTP (5\d\d)|falha de rede/.test(t)) return 'o Onvio recusou a leitura (401). A extensão repete sozinha a cada 90 s; se continuar, a sessão do Onvio pode ter expirado: entre de novo nele';
-  return t;
+  const x = explicarErro(t);
+  return x.codigo === 'mensagem' ? t : `${x.aconteceu.replace(/\.$/, '')}. ${x.fazer}`.trim();      // 0.45.23: em português, com o que fazer
 }
 function avisoDemandaHtml() {
   const mapa = demandaHub && demandaHub.mapa;
@@ -694,7 +697,7 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
     return corrigirNomesAgora(botao, soUm);
   }
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Renomeando no Onvio', itens, i => `${i.empresa} · ${i.arquivo}`);
   let r; try { r = await corrigirNomes(itens, { ler, escrever, padrao: re, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -709,7 +712,7 @@ async function desfazerNomesAgora() {
   const lista = rod.feitos.slice(0, 6).map(f => `${f.empresa} (${formatCnpj(f.cnpj)})\n${f.para}  →  ${f.de}`).join('\n\n');
   const okc = await confirmModal({ title: `Desfazer ${rod.feitos.length} renomeação${rod.feitos.length === 1 ? '' : 'ões'}?`, ok: 'Desfazer', text: `${lista}${rod.feitos.length > 6 ? `\n\n… e mais ${rod.feitos.length - 6}` : ''}\n\nCada arquivo volta ao nome antigo, só se ainda tiver o nome novo no Onvio.` });
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Voltando os nomes antigos', rod.feitos.slice().reverse(), f => `${f.empresa} · ${f.para}`);
   let r; try { r = await desfazerNomes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -759,7 +762,7 @@ async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = n
   const okc = await confirmModal({ title: `Enviar ${itens.length} pasta${itens.length === 1 ? '' : 's'} ${conteudo ? '"' + nome + '" COM CONTEÚDO' : nome === null ? 'vazia' + (itens.length === 1 ? '' : 's') : '"' + nome + '"'} para a lixeira do Onvio?`, ok: 'Enviar para a lixeira', danger: true, extra: itens.length === 1 ? 'Ver aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${aviso}${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só esta pasta, para você conferir no Onvio antes de continuar. ' : ''}${conteudo ? 'Uma por vez, conferindo cada uma antes.' : 'Só pastas vazias, uma por vez, conferindo cada uma antes.'} Vão para a lixeira do Onvio e dá para restaurar de lá.` });
   if (okc === 'extra' || okc === 'extra2') { await verDaConfirmacao('pastas', data('pastas').find(r => r.pastaId === itens[0].pastaId) || itens[0], okc); return okc === 'extra2' ? enviarParaLixeiraAgora(botao, nome, conteudo, soPasta) : undefined; }      // 0.45.18: durante a espera a confirmação continua aberta na linha da pasta
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Enviando para a lixeira do Onvio', itens, i => `${i.empresa} · ${i.pasta}`);
   let r; try { r = await enviarPastasParaLixeira(itens, { incluirConteudo: conteudo, ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -840,7 +843,7 @@ async function tirarPermAgora(botao, soId = null) {
     text: `Permissão que sai: ${codigo}${gsnap.permissaoConfigurada ? '' : ' (achada pelo nome: confira se é a de anexar documentos não reconhecidos)'}\n\n${nomes}${itens.length > 10 ? `\n… e mais ${itens.length - 10}` : ''}\n\n${primeira ? 'Primeira vez: só este, para você conferir no Gestta antes de continuar. ' : ''}Um por vez, conferindo o cadastro antes; as outras permissões não mudam. Dá para devolver.` });
   if (okc === 'extra') return verDaConfirmacao('permissoes', data('permissoes').find(r => r.id === itens[0].id) || itens[0], okc);
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Tirando a permissão no Gestta', itens, i => i.nome);
   let r; try { r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -858,7 +861,7 @@ async function devolverPermAgora() {
   const rod = ultimaPerm(); if (!rod) return;
   const okc = await confirmModal({ title: `Devolver a permissão a ${rod.feitos.length} funcionário${rod.feitos.length === 1 ? '' : 's'}?`, ok: 'Devolver', text: `${rod.feitos.slice(0, 10).map(f => f.nome).join('\n')}${rod.feitos.length > 10 ? `\n… e mais ${rod.feitos.length - 10}` : ''}\n\nCada um volta a ter ${rod.permissao || 'a permissão'}, só se ainda estiver sem ela; as outras permissões não mudam.` });
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Devolvendo a permissão no Gestta', rod.feitos.slice().reverse(), f => f.nome);
   let r; try { r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -897,7 +900,7 @@ async function corrigirNotifAgora(botao, soContato = null) {
   const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
   if (okc === 'extra' || okc === 'extra2') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); verLinhas.set(ch, itens[0]); if (okc === 'extra') return verAqui(ch); await verNoPortal(ch); return corrigirNotifAgora(botao, soContato); }      // 0.45.18: durante a espera a confirmação continua aberta na linha do funcionário
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Colocando no padrão de notificações', itens, i => i.nome);
   let r; try { r = await corrigirNotificacoes(itens.map(i => ({ nome: i.nome, contato: i.contato, diferencas: i.motivo })), alvo, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -923,7 +926,7 @@ async function desfazerNotifAgora() {
   const rod = ultimaNotif(); if (!rod) return;
   const okc = await confirmModal({ title: `Desfazer ${rod.feitos.length} correção${rod.feitos.length === 1 ? '' : 'ões'} de notificações?`, ok: 'Desfazer', text: `${rod.feitos.slice(0, 8).map(f => f.nome).join('\n')}${rod.feitos.length > 8 ? `\n… e mais ${rod.feitos.length - 8}` : ''}\n\nCada um volta à configuração de antes, só se ainda estiver como a extensão deixou.` });
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
   corrigindo = { parar: false }; render(false);
   const cart = cartaoAndamento('Voltando as notificações', rod.feitos.slice().reverse(), f => f.nome);
   let r; try { r = await desfazerNotificacoes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
@@ -1393,3 +1396,7 @@ try {
   setTimeout(abrirAbasPorTras, 2500);      // depois do primeiro desenho: o painel aparece primeiro
   setInterval(abrirAbasPorTras, 2 * 60 * 1000);
 } catch (e) { /* fora da extensão */ }
+
+// 0.45.23: erro não tratado vira linha do registro (só código e texto limpo) para o "Copiar diagnóstico"; nada é mostrado por isso
+window.addEventListener('error', e => { registrarErro('painel', e && (e.error || e.message)); });
+window.addEventListener('unhandledrejection', e => { registrarErro('painel', e && e.reason); });
