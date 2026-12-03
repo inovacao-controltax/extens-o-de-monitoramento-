@@ -313,7 +313,8 @@ const VELHO_H = 6, LIM = 200;   // linhas por tabela de cada vez (a leitura pode
 const real = () => snapEst;      // a coleta estável: a terminada ou, enquanto a nova é lida, a última completa (os números não sobem e descem)
 const lendoSemDados = () => !real() && !!andamento && andamento.estado === 'rodando';   // lendo, ainda sem nenhuma empresa: nunca mostrar os números de exemplo
 const source = () => (real() ? { docs: real().docs, notif: nsnap, solic: ssnap && ssnap.porCnpj, demanda: demandaHub && demandaHub.mapa, pastasModelo: pastasModelo && pastasModelo.nomes, users: (gsnap && gsnap.users) || [], trained: [] } : gsnap ? { docs: [], users: gsnap.users, trained: [] } : lendoSemDados() ? { docs: [], users: [], trained: [] } : SAMPLE);   // Gestta (usuários) entra na Fase 5
-const recompute = () => { if (!cfg) return; snapEst = snapshotEstavel(snap, snapCompleto); R = analyze(source(), cfg); if (nsnap) R.notificacoes = checkNotificacoesOnvio(nsnap, cfg); marcarIcone(); };   // notificações lidas do Onvio valem mesmo sem a coleta das empresas
+let ultimoRecompute = 0;
+const recompute = () => { if (!cfg) return; ultimoRecompute = Date.now(); snapEst = snapshotEstavel(snap, snapCompleto); R = analyze(source(), cfg); if (nsnap) R.notificacoes = checkNotificacoesOnvio(nsnap, cfg); marcarIcone(); };   // notificações lidas do Onvio valem mesmo sem a coleta das empresas
 // Número de pendências no ícone da extensão (só com dados reais)
 function marcarIcone() {
   try { const n = real() ? Object.values(R).reduce((s, l) => s + l.length, 0) : 0; chrome.action.setBadgeText({ text: n ? String(n) : '' }); chrome.action.setBadgeBackgroundColor({ color: '#C2000C' }); } catch (e) { /* fora da extensão */ }
@@ -946,10 +947,21 @@ function baixarHistoricoCsv(tipo) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   toast(`${l.length} linhas exportadas`);
 }
+// 0.45.24 (desempenho): o plano de correção dos nomes (propostas de 10 a 14 mil linhas) era refeito a cada desenho e a cada contagem do menu, e com a leitura
+// ao vivo isso passava de 300 ms várias vezes por minuto. Agora é feito uma vez por leitura, padrão e filtro (a conta é a mesma; só deixa de repetir).
+let planoCache = { lista: null, filtro: '', padrao: '', docs: null, valor: null };
+function planoNomes() {
+  const { re } = compilePattern(cfg.filePattern); if (!re) return { prontas: [], pendentes: [] };
+  const docs = source().docs || [], filtro = `${state.setor}|${term()}`, c = planoCache;
+  if (c.valor && c.lista === R.nomenclatura && c.filtro === filtro && c.padrao === cfg.filePattern && c.docs === docs) return c.valor;
+  const valor = planoDeCorrecao(data('nomenclatura'), re, docs);
+  planoCache = { lista: R.nomenclatura, filtro, padrao: cfg.filePattern, docs, valor };
+  return valor;
+}
 function correcaoNomesHtml() {
   const linhas = data('nomenclatura'); if (!linhas.length || !real()) return '';
   const { re } = compilePattern(cfg.filePattern); if (!re) return '';
-  const { prontas, pendentes } = planoDeCorrecao(linhas, re, source().docs || []);
+  const { prontas, pendentes } = planoNomes();
   propostaNomes = new Map(prontas.map(p => [p.docId, p.novo])); origemNomes = new Map(prontas.map(p => [p.docId, p.de]));
   const peloEnvio = prontas.filter(p => p.de === 'envio').length;
   const prev = prontas.slice(0, 40).map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="col-sec">${esc(r.pasta)}</td><td>${esc(r.arquivo)}</td><td><b>${esc(r.novo)}</b> <span class="muted">· ${esc(ORIGEM_COMPETENCIA[r.de] || '')}</span></td></tr>`).join('');
@@ -982,7 +994,7 @@ function hojeHtml() {
   const SUB = { nomenclatura: 'arquivos de cliente com nome fora do padrão', pastas: 'pastas fora da estrutura', semEnvio: 'clientes treinados sem usar o portal', notificacoes: 'funcionários fora do padrão', permissoes: 'funcionários com a permissão no Gestta' };
   const corrigiveis = k => {
     try {
-      if (k === 'nomenclatura') { const { re } = compilePattern(cfg.filePattern); return re ? planoDeCorrecao(data(k), re, []).prontas.length : 0; }
+      if (k === 'nomenclatura') return planoNomes().prontas.length;
       if (k === 'pastas') return gruposExcluiveis(data(k)).reduce((s, g) => s + g.itens.length, 0);
       if (k === 'permissoes') return gsnap && gsnap.permissao ? data(k).filter(r => r.id).length : 0;
       if (k === 'notificacoes') return corpoDoPadrao(nsnap && nsnap.modelo && nsnap.modelo.campos) ? data(k).filter(r => r.situacao === 'difere').length : 0;
@@ -1010,7 +1022,7 @@ function hojeHtml() {
 }
 
 function render(animar = false) {
-  if (sujo) { sujo = false; recompute(); }      // dados chegaram enquanto a tela esperava: as contas são refeitas só agora
+  if (sujo && (animar || !(real() && real().lendo && Date.now() - ultimoRecompute < 4000))) { sujo = false; recompute(); }      // dados chegaram enquanto a tela esperava: as contas são refeitas só agora (na leitura ao vivo, no máximo a cada 4 s)
   if (!animar && (state.view === 'config' || state.view === 'coleta') && ($('cfgRoot') || $('coletaRoot'))) return renderNav();      // 0.45.19: uma rodada em segundo plano não apaga o rascunho das Configurações nem solta a Coleta em andamento
   if (state.view === 'config') {
     $('title').textContent = 'Configurações';
@@ -1344,7 +1356,8 @@ function renderSuave() {
   if (ocupada()) return adiar(700);
   ultimoRender = Date.now();
   const t0 = performance.now();
-  if (sujo) { sujo = false; recompute(); }
+  // 0.45.24: com a leitura ao vivo andando, as contas (cerca de 150 ms com 80 mil arquivos) são refeitas no máximo a cada 4 s; o resto do tempo a tela só redesenha
+  if (sujo && !(real() && real().lendo && Date.now() - ultimoRecompute < 4000)) { sujo = false; recompute(); }
   render(false);
   ultimoDesenhoMs = performance.now() - t0;
 }
