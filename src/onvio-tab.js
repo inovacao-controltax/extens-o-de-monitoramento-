@@ -9,7 +9,8 @@ import { garantirAba, avisoAba } from './abas.js';
 
 const dorme = ms => new Promise(r => setTimeout(r, ms));
 export async function abaOnvio() {
-  const abas = await chrome.tabs.query({ url: 'https://onvio.com.br/*' });
+  const doCliente = t => { try { return /^\/clientcenter(\/|$)/i.test(new URL(t.url).pathname); } catch (e) { return false; } };      // 0.45.25: a visão do cliente nunca é escolhida
+  const abas = (await chrome.tabs.query({ url: 'https://onvio.com.br/*' })).filter(t => !doCliente(t));
   const pronta = t => !t.discarded && t.status === 'complete';
   return abas.find(t => t.active && pronta(t)) || abas.find(pronta) || abas[0] || null;
 }

@@ -590,27 +590,29 @@
     return linhas;
   }
   async function mostrarNoPadrao(a) {
+    const bar = barra, ativo = () => !!barra && barra === bar;      // 0.45.25: Voltar ou Ficar no Onvio no meio dos cliques interrompe o preparo (antes seguia clicando na tela de baixo)
     const p = a.padrao, linhas = linhasDoFormulario().filter(l => l.campo in p);
     let trocadas = 0, naoLidas = 0;
     for (const l of linhas) {
       const tem = estadoCaixa(l.caixa);
       if (tem === null) { naoLidas++; continue; }
       let mudou = false;
-      if (tem !== p[l.campo]) { clicarCaixa(l.caixa); await esperaMs(200); mudou = true; }
+      if (!ativo()) return;
+      if (tem !== p[l.campo]) { clicarCaixa(l.caixa); await esperaMs(200); mudou = true; if (!ativo()) return; }
       const todosCampo = l.campo + 'AllContacts';
       if (todosCampo in p && (l.todos || l.somente)) {
         const b = p[todosCampo] ? l.todos : l.somente;
         const outro = b === l.todos ? l.somente : l.todos;
         if (b && !b.disabled && b.getAttribute('aria-disabled') !== 'true') {
           const sel = selecionado(b), outroSel = outro ? selecionado(outro) : null;
-          if (sel !== true) { clicarNavegacao(b); await esperaMs(200); if (sel === false || outroSel === true) mudou = true; }
+          if (sel !== true) { clicarNavegacao(b); await esperaMs(200); if (!ativo()) return; if (sel === false || outroSel === true) mudou = true; }
         }
       }
       if (mudou) { trocadas++; marcar(l.linha); }
     }
-    await esperaMs(300);
+    await esperaMs(300); if (!ativo()) return;
     const errado = linhasDoFormulario().filter(l => l.campo in p && l.caixa && estadoCaixa(l.caixa) !== null && estadoCaixa(l.caixa) !== p[l.campo]).length;
-    if (barra) barra.diagForm = { linhas: linhas.length, trocadas, naoLidas, errado, pares: linhas.filter(l => l.todos || l.somente).length };
+    barra.diagForm = { linhas: linhas.length, trocadas, naoLidas, errado, pares: linhas.filter(l => l.todos || l.somente).length };
     posicionar();
     if (!linhas.length || naoLidas === linhas.length) {
       barra.preparando = false;
