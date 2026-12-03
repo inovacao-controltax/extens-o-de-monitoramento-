@@ -60,7 +60,7 @@ export async function corrigirNomes(itens, { ler, escrever, padrao, parar, onPro
       const meta = await ler(url), d = (meta && (meta.data || meta)) || {};
       if (String(d.name) !== String(it.arquivo) || (d.containerId != null && String(d.containerId) !== String(it.pastaId))) { falha('mudou'); continue; }
     } catch (e) { falha('mudou'); continue; }
-    const r = await escrever(pedido);
+    let r; try { r = await escrever(pedido); } catch (e) { r = { status: 0 }; }      // 0.45.20: aba fechada no meio não perde o que já foi feito
     if (r && r.status >= 200 && r.status < 300) { feitos.push({ docId: it.docId, pastaId: it.pastaId, empresa: it.empresa, cnpj: it.cnpj, pasta: it.pasta || '', de: it.arquivo, para: it.novo }); seguidos = 0; }
     else if (r && (r.status === 401 || r.status === 403)) { falha('sem-permissao'); parou = 'sem-permissao'; break; }
     else { falha('recusado'); if (++seguidos >= 3) { parou = 'erros'; break; } }

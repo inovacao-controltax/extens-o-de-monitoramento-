@@ -813,6 +813,8 @@ test('plano da leitura: inteira, conferir ou reusar', () => {
   // 0.45.12: leitura guardada sem o identificador do arquivo não é reaproveitada (senão o botão Corrigir some para sempre)
   assert.equal(planoLeitura({ ...ok, docs: [{ arquivo: 'a.pdf', docId: '', pastaId: 'P1' }] }, { agora, equipeIds: eq }).motivo, 'sem-identificador');
   assert.equal(planoLeitura({ ...ok, docs: [{ arquivo: 'a.pdf', docId: 'D1', pastaId: 'P1' }] }, { agora, equipeIds: eq }).modo, 'reusar');
+  // linha de projeto que a leitura não abriu (sem arquivo) nunca tem docId e não impede a leitura incremental
+  assert.equal(planoLeitura({ ...ok, docs: [{ arquivo: '', docId: '', pastaId: 'PJ9', pastaTipo: 'Projects' }, { arquivo: 'a.pdf', docId: 'D1', pastaId: 'P1' }] }, { agora, equipeIds: eq }).modo, 'reusar');
   assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 25 * 3600e3 }, { agora, equipeIds: eq }).modo, 'conferir');
   // datas provadas (200 conferidas, nenhuma diferença): a inteira passa a ser semanal
   assert.equal(planoLeitura({ ...ok, inteiraEm: agora - 25 * 3600e3, confere: { iguais: 300, diferentes: 0 } }, { agora, equipeIds: eq }).modo, 'reusar');

@@ -78,7 +78,7 @@ export function urlDoOnvio(caminho) {
   const c = String(caminho || '').trim(); if (!c || c.length > 600) return '';
   if (/^[a-z][a-z0-9+.-]*:/i.test(c) && !/^https:\/\//i.test(c)) return '';      // outro esquema (javascript:, http:, data:…) nunca
   let u; try { u = new URL(/^https?:/i.test(c) ? c : c.startsWith('/') ? 'https://onvio.com.br' + c : 'https://onvio.com.br/' + c); } catch (e) { return ''; }
-  if (u.protocol !== 'https:' || !/(^|\.)onvio\.com\.br$/i.test(u.hostname) || u.username || u.password) return '';
+  if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'onvio.com.br' || u.username || u.password) return '';
   if (/^\/clientcenter(\/|$)/i.test(u.pathname)) return '';
   return u.href;
 }

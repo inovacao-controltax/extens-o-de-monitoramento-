@@ -73,7 +73,7 @@ export async function enviarPastasParaLixeira(itens, { ler, escrever, parar, onP
       if (d.hasChildren === true && !incluirConteudo) { falha('com-conteudo'); continue; }   // com conteúdo só com a liberação explícita do nome
       if (!d.permissions || d.permissions.delete !== true) { falha('sem-permissao-excluir'); continue; }
     } catch (e) { falha('mudou'); continue; }
-    const r = await escrever(pedido);
+    let r; try { r = await escrever(pedido); } catch (e) { r = { status: 0 }; }      // 0.45.20: aba fechada no meio não perde o que já foi feito
     if (r && r.status >= 200 && r.status < 300) { feitos.push({ pastaId: it.pastaId, empresa: it.empresa, cnpj: it.cnpj, nome: it.pasta }); seguidos = 0; }
     else if (r && (r.status === 401 || r.status === 403)) { falha('sem-permissao'); parou = 'sem-permissao'; break; }
     else { falha('recusado'); if (++seguidos >= 3) { parou = 'erros'; break; } }

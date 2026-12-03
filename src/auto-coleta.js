@@ -168,7 +168,7 @@ async function leituraRapida(cfg, snap, avisa) {
   } finally { andou.parar(); bate.parar(); }
   const atual = await loadSnapshot();
   const base = atual && atual.fonte === 'onvio' ? atual : snap;
-  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, alvo.map(c => c.cnpj)), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, marcas: { ...(base.marcas || {}), ...(r.marcas || {}) }, rapidaEm: Date.now(),
+  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, [...new Set(r.docs.map(d => d.cnpj))]), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, marcas: { ...(base.marcas || {}), ...(r.marcas || {}) }, rapidaEm: Date.now(),
     confere: base.confere && baseInc ? { ...base.confere, diferentes: base.confere.diferentes + ((r.qualidade.confere || {}).diferentes || 0) } : base.confere };
   await saveSnapshot(novo);
   if (!novo.lendo && !novo.parcial) await saveSnapshotCompleto(novo);

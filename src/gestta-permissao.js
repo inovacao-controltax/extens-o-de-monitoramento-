@@ -59,7 +59,7 @@ export async function tirarPermissao(itens, codigo, { ler, escrever, parar, onPr
     const tirar = antes.filter(x => mesma(x, codigo)); if (!tirar.length) { falha('ja-sem'); continue; }
     const depois = antes.filter(x => !mesma(x, codigo)), p = pedidoPermissao(it.id, depois);
     if (!permissaoPermitida(p)) { falha('formato'); continue; }
-    const r = await escrever(p);
+    let r; try { r = await escrever(p); } catch (e) { r = { status: 0 }; }      // 0.45.20: aba fechada no meio não perde o que já foi feito
     if (ok2xx(r)) {
       // confere: a resposta tem de trazer exatamente a lista nova (sem a tirada e com todas as outras); senão devolve a de antes e para
       const volta = listaDoCadastro(corpoDe(r));
@@ -87,7 +87,7 @@ export async function devolverPermissao(feitos, { ler, escrever, parar, onProgre
     if (!faltam.length) { res.falhas.push({ ...f, motivo: 'ja-tem' }); continue; }
     const p = pedidoPermissao(f.id, [...atual, ...faltam]);
     if (!permissaoPermitida(p)) { res.falhas.push({ ...f, motivo: 'formato' }); continue; }
-    const r = await escrever(p);
+    let r; try { r = await escrever(p); } catch (e) { r = { status: 0 }; }      // 0.45.20: aba fechada no meio não perde o que já foi feito
     if (ok2xx(r)) res.feitos.push({ id: f.id, nome: f.nome });
     else { res.falhas.push({ ...f, motivo: r && (r.status === 401 || r.status === 403) ? 'sem-permissao' : 'recusado' }); if (r && (r.status === 401 || r.status === 403)) { res.parou = 'sem-permissao'; break; } }
     if (pausaMs) await dorme(pausaMs);
