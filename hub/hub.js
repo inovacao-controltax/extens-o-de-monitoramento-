@@ -174,6 +174,7 @@ function focarLinha({ k, id, corrigir }, tentar) {
   }
   tr.scrollIntoView({ block: 'center' }); tr.classList.remove('linha-foco'); void tr.offsetWidth; tr.classList.add('linha-foco');
   if (!corrigir) return btn.focus({ preventScroll: true });
+  if (document.querySelector('#overlay.open .modal')) return;      // a confirmação já está aberta (0.45.17): não abre outra por cima
   const a = tr.querySelector('[data-corrigir-um],[data-corrigir-manual],[data-lixeira-um],[data-lixeira-um-conteudo],[data-notif-um],[data-perm-um]');
   if (a && !a.disabled) a.click(); else toast('Esta linha não tem correção automática.', 'warn');
 }
@@ -687,7 +688,10 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
   if (okc === 'extra2') {         // Ver no Onvio: a tela do Onvio por baixo vai até o arquivo, com o renomear já preenchido (nada é gravado)
     const l = itens[0], ch = `nomenclatura:${idLinha('nomenclatura', l)}`;
     verAlvos.set(ch, { ...alvoDe('nomenclatura', l), rascunho: { atual: l.arquivo, novo: l.novo }, acao: 'Voltar e corrigir' }); verLinhas.set(ch, l);
-    return verNoPortal(ch);
+    // 0.45.17 (Josué 03/12/2026: "durante a espera, a extensão ficar nessa tela do meio"): enquanto o Onvio prepara, a extensão fica na lista, na linha do arquivo,
+    // com a confirmação do renomear aberta; ao voltar é só apertar Renomear
+    await verNoPortal(ch);
+    return corrigirNomesAgora(botao, soUm);
   }
   if (!okc) return;
   let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { return toast(String(e.message || e), 'warn'); }
