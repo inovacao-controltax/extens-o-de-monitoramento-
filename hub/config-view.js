@@ -200,7 +200,7 @@ export async function renderConfig(root, { toast, onSaved }) {
       if (r.ok) { await adotarLista(); toast(`${r.n} empresas treinadas puxadas do Hub`, 'ok'); } else toast(r.msg, 'warn');
     } finally { $('#hubpuxar').disabled = false; }
   });
-  try { chrome.storage.local.get(CHAVE_HUB_ESTADO).then(r => hubEstado(r[CHAVE_HUB_ESTADO] || null)); chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && ch[CHAVE_HUB_ESTADO]) { hubEstado(ch[CHAVE_HUB_ESTADO].newValue || null); if (ch[CHAVE_HUB_ESTADO].newValue && ch[CHAVE_HUB_ESTADO].newValue.ok) adotarLista(); } }); } catch (e) { /* fora da extensão */ }
+  try { chrome.storage.local.get(CHAVE_HUB_ESTADO).then(r => hubEstado(r[CHAVE_HUB_ESTADO] || null)); const ouvirHub = (ch, area) => { if (!root.isConnected) { chrome.storage.onChanged.removeListener(ouvirHub); return; } if (area === 'local' && ch[CHAVE_HUB_ESTADO]) { hubEstado(ch[CHAVE_HUB_ESTADO].newValue || null); if (ch[CHAVE_HUB_ESTADO].newValue && ch[CHAVE_HUB_ESTADO].newValue.ok) adotarLista(); } }; chrome.storage.onChanged.addListener(ouvirHub); } catch (e) { /* fora da extensão */ }      // 0.45.22: o ouvinte sai quando a tela é fechada
   $('#restore').addEventListener('click', async () => {
     if (await confirmModal({ title: 'Restaurar o padrão?', text: 'Padrão de nome, pastas e dias voltam ao exemplo inicial. A lista de clientes treinados é mantida.', ok: 'Restaurar padrão' })) {
       // só o que o texto promete (padrão de nome, pastas e dias): o código do Hub, os avisos, os grupos e a lista de treinados são mantidos (0.44.0)

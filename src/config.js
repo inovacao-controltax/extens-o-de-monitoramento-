@@ -116,8 +116,9 @@ export function testFileName(pattern, nome) {
 // Colunas: empresa ; cnpj ; treinado em (dd/mm/aaaa) ; demanda (Pessoal, Fiscal...). Aceita ; ou TAB.
 function parseDate(s) {
   s = String(s ?? '').trim(); if (!s) return '';
-  let m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s); if (m) return `${m[3]}-${m[2]}-${m[1]}`;
-  m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); return m ? s : null;
+  const real = (a, mm, d) => { const t = new Date(Date.UTC(+a, +mm - 1, +d)); return t.getUTCFullYear() === +a && t.getUTCMonth() === +mm - 1 && t.getUTCDate() === +d; };      // 0.45.22: 31/02 não existe
+  let m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(s); if (m) return real(m[3], m[2], m[1]) ? `${m[3]}-${m[2]}-${m[1]}` : null;
+  m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s); return m && real(m[1], m[2], m[3]) ? s : null;
 }
 export function parseTrained(text) {
   const rows = [], errors = [];

@@ -93,3 +93,8 @@ test('grupos de empresas: o nome mostrado é "Grupo X"', () => {
   assert.equal(nomeDoGrupo('99999999'), '');
   definirGrupos([]);
 });
+test('0.45.22: data de treinamento tem de existir no calendário', () => {
+  const { rows, errors } = parseTrained('Empresa A;11222333000181;31/02/2026;Pessoal\nEmpresa B;11444777000161;28/02/2026;Pessoal');
+  assert.equal(rows.length, 1); assert.equal(rows[0].data || rows[0].date || rows[0].treinadoEm, '2026-02-28');
+  assert.ok(errors.length >= 1);
+});

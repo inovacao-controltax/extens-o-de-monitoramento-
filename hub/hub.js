@@ -228,7 +228,7 @@ function pedirNomeNovo(l, re) {
     });
     ov.querySelector('[data-pn-ver]').addEventListener('click', async e => {      // tudo aqui dentro: a página do Onvio não sai do lugar
       e.currentTarget.disabled = true; ov.querySelector('#pn-mods').hidden = false;
-      const b = await arquivoNoElemento(ov.querySelector('#pn-arq'), l); if (b) blobPn = b;
+      const b = await arquivoNoElemento(ov.querySelector('#pn-arq'), l); if (b) { if (!ov.classList.contains('open')) { try { URL.revokeObjectURL(b); } catch (x) { /* nada */ } } else blobPn = b; }      // 0.45.22: janela fechada antes do arquivo chegar: não deixa o blob vazar
     });
     const comp = ov.querySelector('#pn-comp'), nome = ov.querySelector('#pn-nome'), msg = ov.querySelector('#pn-msg'), ok = ov.querySelector('[data-r="1"]');
     let mexeu = false;

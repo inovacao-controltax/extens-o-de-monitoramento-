@@ -6,7 +6,7 @@ import { leituraPermitida } from '../src/gestta-reader.js';
 const id = n => String(n).padStart(24, 'a');
 const P = 'ATTACH_UNRECOGNIZED_DOCUMENT';
 // Gestta simulado: cadastros em memória; o PUT grava a lista enviada e devolve o cadastro
-function fake(usuarios, { status = 200, estraga = false } = {}) {
+function fake(usuarios, { status = 200, estraga = false, semCorpo = false } = {}) {
   const db = new Map(usuarios.map(u => [u._id, structuredClone(u)])), puts = [];
   const ler = async url => { const m = /user\/([0-9a-f]{24})$/.exec(url); const u = m && db.get(m[1]); if (!u) throw new Error('HTTP 404'); return structuredClone(u); };
   const escrever = async p => {
@@ -14,7 +14,7 @@ function fake(usuarios, { status = 200, estraga = false } = {}) {
     if (status !== 200) return { status, body: '' };
     const uid = /user\/([0-9a-f]{24})\/permission$/.exec(p.url)[1], u = db.get(uid);
     u.permissions = estraga && puts.length === 1 ? p.corpo.permission.slice(1) : [...p.corpo.permission];
-    return { status: 200, body: JSON.stringify(u) };
+    return { status: 200, body: semCorpo ? '' : JSON.stringify(u) };
   };
   return { db, puts, ler, escrever };
 }
@@ -69,4 +69,12 @@ test('cadastro em formato desconhecido ou id estranho: não grava', async () => 
   const r = await tirarPermissao([{ id: id(5), nome: 'Z' }, { id: '../x', nome: 'Y' }], P, { ler: g.ler, escrever: g.escrever, pausaMs: 0 });
   assert.deepEqual(r.falhas.map(f => f.motivo), ['formato', 'formato']); assert.equal(g.puts.length, 0);
   assert.equal(urlUsuario(id(1)), 'https://api.gestta.com.br/admin/company/user/' + id(1));
+});
+test('0.45.22: resposta sem a lista: confere relendo o cadastro (aceita se saiu só a permissão; nunca aceita sem conferir)', async () => {
+  const g = fake(users(), { semCorpo: true });
+  const r = await tirarPermissao([{ id: id(1), nome: 'U1' }], P, { ler: g.ler, escrever: g.escrever, pausaMs: 0 });
+  assert.equal(r.feitos.length, 1); assert.equal(r.parou, '');
+  const h = fake(users(), { semCorpo: true, estraga: true });       // a releitura mostra outra permissão faltando
+  const r2 = await tirarPermissao([{ id: id(1), nome: 'U1' }], P, { ler: h.ler, escrever: h.escrever, pausaMs: 0 });
+  assert.equal(r2.parou, 'conferencia'); assert.equal(r2.feitos.length, 0);
 });

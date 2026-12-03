@@ -62,8 +62,9 @@ export async function tirarPermissao(itens, codigo, { ler, escrever, parar, onPr
     let r; try { r = await escrever(p); } catch (e) { r = { status: 0 }; }      // 0.45.20: aba fechada no meio não perde o que já foi feito
     if (ok2xx(r)) {
       // confere: a resposta tem de trazer exatamente a lista nova (sem a tirada e com todas as outras); senão devolve a de antes e para
-      const volta = listaDoCadastro(corpoDe(r));
-      const bate = !volta || (volta.length === depois.length && depois.every(x => volta.some(y => mesma(x, y))) && !volta.some(y => mesma(y, codigo)));
+      let volta = listaDoCadastro(corpoDe(r));
+      if (!volta) { try { volta = listaDoCadastro(await ler(urlUsuario(it.id))); } catch (e) { volta = null; } }      // 0.45.22: resposta sem a lista: confere relendo o cadastro, nunca aceita sem conferir
+      const bate = !!volta && (volta.length === depois.length && depois.every(x => volta.some(y => mesma(x, y))) && !volta.some(y => mesma(y, codigo)));
       if (!bate) { const pv = pedidoPermissao(it.id, antes); if (permissaoPermitida(pv)) await escrever(pv); falha('conferencia'); parou = 'conferencia'; break; }
       feitos.push({ id: it.id, nome: it.nome, tirou: tirar }); seguidos = 0;
     } else if (r && (r.status === 401 || r.status === 403)) { falha('sem-permissao'); parou = 'sem-permissao'; break; }

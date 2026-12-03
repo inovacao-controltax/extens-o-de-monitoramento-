@@ -23,7 +23,7 @@ export function escritaPermitida(p) {
   if (!m) return false;
   const c = p.corpo;
   if (!c || typeof c !== 'object' || Object.keys(c).sort().join() !== 'containerId,id,name') return false;
-  return c.containerId === m[1] && c.id === m[2] && typeof c.name === 'string' && c.name.trim() !== '' && c.name.length <= 255 && !/[\\/]/.test(c.name);
+  return c.containerId === m[1] && c.id === m[2] && typeof c.name === 'string' && c.name.trim() !== '' && c.name.length <= 255 && !/[\\/]/.test(c.name) && !/[\u0000-\u001f\u007f]/.test(c.name) && c.name === c.name.trim();      // 0.45.22: sem caracteres de controle nem espaço nas pontas
 }
 /** Leitura de conferência (só dos metadados do arquivo a renomear). */
 export const leituraDeConferencia = url => { try { const u = new URL(url); return u.origin === 'https://onvio.com.br' && ROTA_METADADOS.test(u.pathname.slice(5)); } catch (e) { return false; } };
