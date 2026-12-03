@@ -114,7 +114,7 @@
   // (e não pelo botão Voltar da barra) também cai na mesma tela e no mesmo arquivo, com a confirmação do renomear aberta. Vale por 20 min e uma vez.
   let ultimoVer = null;
   // 0.45.16: o quadro novo (criado depois de o Onvio recarregar) já nasce sabendo a linha do arquivo, sem depender de uma mensagem que pode chegar antes de ele estar pronto
-  const paramsVolta = () => ultimoVer && ultimoVer.id && Date.now() - ultimoVer.em < 20 * 60e3 ? `&volta=${encodeURIComponent(ultimoVer.k)}&linha=${encodeURIComponent(ultimoVer.id)}${ultimoVer.arq ? '&arq=' + encodeURIComponent(ultimoVer.arq) : ''}${ultimoVer.pasta ? '&pasta=' + encodeURIComponent(ultimoVer.pasta) : ''}` : '';
+  const paramsVolta = () => ultimoVer && ultimoVer.id && Date.now() - ultimoVer.em < 20 * 60e3 ? `&volta=${encodeURIComponent(ultimoVer.k)}&linha=${encodeURIComponent(ultimoVer.id)}${ultimoVer.arq ? '&arq=' + encodeURIComponent(ultimoVer.arq) : ''}${ultimoVer.pasta ? '&pasta=' + encodeURIComponent(ultimoVer.pasta) : ''}${ultimoVer.rascunho ? '&corrigir=1' : ''}` : '';
   const pastaDe = a => { const l = (a.linhas || []).find(x => x[0] === 'Pasta'); return l ? l[1] : ''; };
   const voltaDe = (a, corrigir) => ({ k: a.k, id: a.id, corrigir, arq: a.destaque || '', pasta: pastaDe(a) });
   function abrir(volta) {
