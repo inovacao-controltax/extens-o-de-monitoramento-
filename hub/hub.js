@@ -698,12 +698,13 @@ async function corrigirNomesAgora(botao, soUm = null) {      // soUm: { docId } 
     return corrigirNomesAgora(botao, soUm);
   }
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Renomeando no Onvio', itens, i => `${i.empresa} · ${i.arquivo}`);
   let r; try { r = await corrigirNomes(itens, { ler, escrever, padrao: re, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
-  if (r.feitos.length) { correcoes.rodadas.push({ em: new Date().toISOString(), feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }); await guardarCorrecoes(); await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para }))); }
+  if (r.feitos.length) { correcoes.rodadas.push({ em: new Date().toISOString(), feitos: r.feitos, falhas: r.falhas.length, parou: r.parou }); await guardarCorrecoes(); try { await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para }))); } catch (e) { registrarErro('leitura', e); } }
   const motivo = r.falhas.length ? ` ${r.falhas.length} não alterado${r.falhas.length === 1 ? '' : 's'}: ${MOTIVOS_FALHA[r.falhas[0].motivo] || r.falhas[0].motivo}.` : '';
   toast(`${r.feitos.length} arquivo${r.feitos.length === 1 ? '' : 's'} renomeado${r.feitos.length === 1 ? '' : 's'}.${r.parou === 'sem-permissao' ? ' O Onvio recusou por falta de permissão: parei.' : r.parou === 'erros' ? ' Parei depois de 3 erros seguidos.' : ''}${motivo}${primeira && r.feitos.length ? ` Confira no Onvio: ${itens[0].empresa}, pasta ${itens[0].pasta}, arquivo "${r.feitos[0].para}". Se estiver certo, clique de novo para corrigir os demais.` : ''}`, r.feitos.length ? 'ok' : 'warn');
   recompute(); render(false);
@@ -713,12 +714,13 @@ async function desfazerNomesAgora() {
   const lista = rod.feitos.slice(0, 6).map(f => `${f.empresa} (${formatCnpj(f.cnpj)})\n${f.para}  →  ${f.de}`).join('\n\n');
   const okc = await confirmModal({ title: `Desfazer ${rod.feitos.length} renomeação${rod.feitos.length === 1 ? '' : 'ões'}?`, ok: 'Desfazer', text: `${lista}${rod.feitos.length > 6 ? `\n\n… e mais ${rod.feitos.length - 6}` : ''}\n\nCada arquivo volta ao nome antigo, só se ainda tiver o nome novo no Onvio.` });
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Voltando os nomes antigos', rod.feitos.slice().reverse(), f => `${f.empresa} · ${f.para}`);
   let r; try { r = await desfazerNomes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
-  corrigindo = null; cart.terminou(); rod.desfeita = true; await guardarCorrecoes();
-  if (r.feitos.length) await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para })));
+  corrigindo = null; cart.terminou(); rod.desfeita = !r.parou; if (r.parou) rod.feitos = rod.feitos.filter(f => !r.feitos.some(x => (x.docId || x.id || x.contato) === (f.docId || f.id || f.contato))); await guardarCorrecoes();      // 0.45.25: parou no meio = a rodada continua desfazível só com o que falta
+  if (r.feitos.length) try { await aplicarNomesNaLeitura(r.feitos.map(f => ({ docId: f.docId, novo: f.para }))); } catch (e) { registrarErro('leitura', e); }
   toast(`${r.feitos.length} arquivo${r.feitos.length === 1 ? '' : 's'} de volta ao nome antigo.${r.falhas.length ? ` ${r.falhas.length} já não tinham o nome novo.` : ''}`, r.feitos.length ? 'ok' : 'warn');
   recompute(); render(false);
 }
@@ -763,8 +765,9 @@ async function enviarParaLixeiraAgora(botao, nome, conteudo = false, soPasta = n
   const okc = await confirmModal({ title: `Enviar ${itens.length} pasta${itens.length === 1 ? '' : 's'} ${conteudo ? '"' + nome + '" COM CONTEÚDO' : nome === null ? 'vazia' + (itens.length === 1 ? '' : 's') : '"' + nome + '"'} para a lixeira do Onvio?`, ok: 'Enviar para a lixeira', danger: true, extra: itens.length === 1 ? 'Ver aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${aviso}${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\n${primeira ? 'Primeira vez: só esta pasta, para você conferir no Onvio antes de continuar. ' : ''}${conteudo ? 'Uma por vez, conferindo cada uma antes.' : 'Só pastas vazias, uma por vez, conferindo cada uma antes.'} Vão para a lixeira do Onvio e dá para restaurar de lá.` });
   if (okc === 'extra' || okc === 'extra2') { await verDaConfirmacao('pastas', data('pastas').find(r => r.pastaId === itens[0].pastaId) || itens[0], okc); return okc === 'extra2' ? enviarParaLixeiraAgora(botao, nome, conteudo, soPasta) : undefined; }      // 0.45.18: durante a espera a confirmação continua aberta na linha da pasta
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Enviando para a lixeira do Onvio', itens, i => `${i.empresa} · ${i.pasta}`);
   let r; try { r = await enviarPastasParaLixeira(itens, { incluirConteudo: conteudo, ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
@@ -835,6 +838,7 @@ async function aplicarPermNaLeitura(ids, valor) {
 }
 async function guardarPerm() { try { correcoesPerm.rodadas = correcoesPerm.rodadas.slice(-20); await chrome.storage.local.set({ 'monitor-correcoes-perm': correcoesPerm }); } catch (e) { /* só o registro */ } }
 async function tirarPermAgora(botao, soId = null) {
+  if (lendoPerm && !corrigindo) return toast('Espere a leitura das permissões terminar (alguns segundos).', 'warn');      // 0.45.25: a leitura em curso regravava a permissão que acabou de sair
   if (corrigindo) { if (soId) return toast('Espere a correção em andamento terminar.', 'warn'); corrigindo.parar = true; botao.textContent = 'Parando…'; return; }
   const codigo = gsnap && gsnap.permissao; if (!codigo) return toast('A permissão ainda não foi identificada no Gestta.', 'warn');
   const todas = data('permissoes').filter(r => r.id && (!soId || r.id === soId)); if (!todas.length) return;
@@ -844,8 +848,9 @@ async function tirarPermAgora(botao, soId = null) {
     text: `Permissão que sai: ${codigo}${gsnap.permissaoConfigurada ? '' : ' (achada pelo nome: confira se é a de anexar documentos não reconhecidos)'}\n\n${nomes}${itens.length > 10 ? `\n… e mais ${itens.length - 10}` : ''}\n\n${primeira ? 'Primeira vez: só este, para você conferir no Gestta antes de continuar. ' : ''}Um por vez, conferindo o cadastro antes; as outras permissões não mudam. Dá para devolver.` });
   if (okc === 'extra') return verDaConfirmacao('permissoes', data('permissoes').find(r => r.id === itens[0].id) || itens[0], okc);
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Tirando a permissão no Gestta', itens, i => i.nome);
   let r; try { r = await tirarPermissao(itens.map(i => ({ id: i.id, nome: i.nome })), codigo, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
@@ -862,11 +867,12 @@ async function devolverPermAgora() {
   const rod = ultimaPerm(); if (!rod) return;
   const okc = await confirmModal({ title: `Devolver a permissão a ${rod.feitos.length} funcionário${rod.feitos.length === 1 ? '' : 's'}?`, ok: 'Devolver', text: `${rod.feitos.slice(0, 10).map(f => f.nome).join('\n')}${rod.feitos.length > 10 ? `\n… e mais ${rod.feitos.length - 10}` : ''}\n\nCada um volta a ter ${rod.permissao || 'a permissão'}, só se ainda estiver sem ela; as outras permissões não mudam.` });
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritorGestta(), await criarLeitorGestta()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Devolvendo a permissão no Gestta', rod.feitos.slice().reverse(), f => f.nome);
   let r; try { r = await devolverPermissao(rod.feitos, { ler: url => ler('GET', url), escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
-  corrigindo = null; cart.terminou(); rod.desfeita = true; await guardarPerm();
+  corrigindo = null; cart.terminou(); rod.desfeita = !r.parou; if (r.parou) rod.feitos = rod.feitos.filter(f => !r.feitos.some(x => (x.docId || x.id || x.contato) === (f.docId || f.id || f.contato))); await guardarPerm();
   if (r.feitos.length) await aplicarPermNaLeitura(r.feitos.map(f => f.id), true);
   toast(`Permissão devolvida a ${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'}.${r.falhas.length ? ` ${r.falhas.length} não foram mexidos: ${MOTIVOS_PERM[r.falhas[0].motivo] || r.falhas[0].motivo}.` : ''}`, r.feitos.length ? 'ok' : 'warn');
   recompute(); renderNav(); render(false);
@@ -901,8 +907,9 @@ async function corrigirNotifAgora(botao, soContato = null) {
   const okc = await confirmModal({ title: `Colocar ${itens.length} funcionário${itens.length === 1 ? '' : 's'} no padrão de notificações?`, ok: 'Colocar no padrão', extra: itens.length === 1 ? 'Ver aqui' : '', extra2: itens.length === 1 ? 'Ver no Onvio' : '', text: `${amostra}${itens.length > 8 ? `\n\n… e mais ${itens.length - 8}` : ''}\n\nAs opções de Solicitações de Serviço ficam iguais às de ${nsnap.modelo.nome}. ${primeira ? 'Primeira vez: só este, para você conferir no Onvio antes de continuar. ' : ''}Um por vez, conferindo antes. Dá para desfazer.${itens.length === 1 ? `\n\nVer no portal: abre no Onvio a tela de notificações de ${itens[0].nome} como está hoje, antes de você confirmar.` : ''}` });
   if (okc === 'extra' || okc === 'extra2') { const ch = `notificacoes:${idLinha('notificacoes', itens[0])}`; verAlvos.set(ch, alvoDe('notificacoes', itens[0])); verLinhas.set(ch, itens[0]); if (okc === 'extra') return verAqui(ch); await verNoPortal(ch); return corrigirNotifAgora(botao, soContato); }      // 0.45.18: durante a espera a confirmação continua aberta na linha do funcionário
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Colocando no padrão de notificações', itens, i => i.nome);
   let r; try { r = await corrigirNotificacoes(itens.map(i => ({ nome: i.nome, contato: i.contato, diferencas: i.motivo })), alvo, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
   corrigindo = null; cart.terminou();
@@ -927,11 +934,12 @@ async function desfazerNotifAgora() {
   const rod = ultimaNotif(); if (!rod) return;
   const okc = await confirmModal({ title: `Desfazer ${rod.feitos.length} correção${rod.feitos.length === 1 ? '' : 'ões'} de notificações?`, ok: 'Desfazer', text: `${rod.feitos.slice(0, 8).map(f => f.nome).join('\n')}${rod.feitos.length > 8 ? `\n… e mais ${rod.feitos.length - 8}` : ''}\n\nCada um volta à configuração de antes, só se ainda estiver como a extensão deixou.` });
   if (!okc) return;
-  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
-  corrigindo = { parar: false }; render(false);
+  corrigindo = { parar: false };      // 0.45.25: já vale antes das esperas de aba e de rede (antes duas rodadas podiam começar juntas)
+  let escrever, ler; try { [escrever, ler] = [await criarEscritor(), await criarFetcher()]; } catch (e) { corrigindo = null; registrarErro('correcao', e); return toast(textoErro(e), 'warn'); }
+  render(false);
   const cart = cartaoAndamento('Voltando as notificações', rod.feitos.slice().reverse(), f => f.nome);
   let r; try { r = await desfazerNotificacoes(rod.feitos, { ler, escrever, parar: () => corrigindo && corrigindo.parar, onProgresso: cart.passo }); } catch (e) { corrigindo = null; cart.terminou(); render(false); return toast('A rodada parou por um erro: ' + String((e && e.message) || e).slice(0, 120) + '. Confira o Onvio/Gestta antes de repetir.', 'warn'); }      // 0.45.19: nunca deixa `corrigindo` preso
-  corrigindo = null; cart.terminou(); rod.desfeita = true;
+  corrigindo = null; cart.terminou(); rod.desfeita = !r.parou; if (r.parou) rod.feitos = rod.feitos.filter(f => !r.feitos.some(x => (x.docId || x.id || x.contato) === (f.docId || f.id || f.contato)));
   try { await chrome.storage.local.set({ 'monitor-correcoes-notif': correcoesNotif }); } catch (e) { /* só o registro */ }
   if (r.feitos.length) { const antes = new Map(rod.feitos.map(f => [f.contato, f.antes])); await aplicarNotifNaLeitura(r.feitos.map(f => ({ contato: f.contato, cfg: antes.get(f.contato) })), null, true); }
   toast(`${r.feitos.length} funcionário${r.feitos.length === 1 ? '' : 's'} de volta à configuração de antes.${r.falhas.length ? ` ${r.falhas.length} já tinham mudado e não foram mexidos.` : ''}`, r.feitos.length ? 'ok' : 'warn');
@@ -953,16 +961,16 @@ let planoCache = { lista: null, filtro: '', padrao: '', docs: null, valor: null 
 function planoNomes() {
   const { re } = compilePattern(cfg.filePattern); if (!re) return { prontas: [], pendentes: [] };
   const docs = source().docs || [], filtro = `${state.setor}|${term()}`, c = planoCache;
-  if (c.valor && c.lista === R.nomenclatura && c.filtro === filtro && c.padrao === cfg.filePattern && c.docs === docs) return c.valor;
-  const valor = planoDeCorrecao(data('nomenclatura'), re, docs);
-  planoCache = { lista: R.nomenclatura, filtro, padrao: cfg.filePattern, docs, valor };
+  const mapas = v => { propostaNomes = new Map(v.prontas.map(p => [p.docId, p.novo])); origemNomes = new Map(v.prontas.map(p => [p.docId, p.de])); return v; };      // 0.45.25: sempre em dia, em qualquer aba (o Hoje e a gaveta liam mapas velhos)
+  if (c.valor && c.lista === R.nomenclatura && c.filtro === filtro && c.padrao === cfg.filePattern && c.docs === docs) return c.valor === c.mapado ? c.valor : mapas(c.valor);
+  const valor = mapas(planoDeCorrecao(data('nomenclatura'), re, docs));
+  planoCache = { lista: R.nomenclatura, filtro, padrao: cfg.filePattern, docs, valor, mapado: valor };
   return valor;
 }
 function correcaoNomesHtml() {
   const linhas = data('nomenclatura'); if (!linhas.length || !real()) return '';
   const { re } = compilePattern(cfg.filePattern); if (!re) return '';
   const { prontas, pendentes } = planoNomes();
-  propostaNomes = new Map(prontas.map(p => [p.docId, p.novo])); origemNomes = new Map(prontas.map(p => [p.docId, p.de]));
   const peloEnvio = prontas.filter(p => p.de === 'envio').length;
   const prev = prontas.slice(0, 40).map(r => `<tr><td><span class="emp">${esc(r.empresa)}</span></td><td class="col-sec">${esc(r.pasta)}</td><td>${esc(r.arquivo)}</td><td><b>${esc(r.novo)}</b> <span class="muted">· ${esc(ORIGEM_COMPETENCIA[r.de] || '')}</span></td></tr>`).join('');
   const por = {}; pendentes.forEach(x => { por[x.motivo] = (por[x.motivo] || 0) + 1; });
@@ -1040,6 +1048,7 @@ function render(animar = false) {
     renderColeta($('coletaRoot'), { toast, onChanged: async () => { snap = await loadSnapshot(); snapCompleto = (await loadSnapshotCompleto()) || snapCompleto; recompute(); renderNav(); atualizarPill(); } });
     return renderNav();
   }
+  try { if (cfg && real()) planoNomes(); } catch (e) { /* só os mapas de propostas */ }
   const hoje = state.view === 'hoje';
   const envios = state.view === 'envios';
   $('title').textContent = hoje ? 'Hoje' : envios ? 'Últimos envios' : TABS[state.view].label;
@@ -1251,7 +1260,7 @@ function abrirSilenciadas() {
 // Exportar o que está na tela (respeita busca e setor) para o Excel.
 function exportarCsv() {
   const linhas = [['Monitor', 'Empresa ou funcionário', 'CNPJ', 'Detalhe']];
-  KEYS.forEach(k => data(k).forEach(r => linhas.push([TABS[k].label, r.empresa || r.nome || '', r.cnpj ? formatCnpj(r.cnpj) : '', TABS[k].step(r)[1]])));
+  contaveis().forEach(k => data(k).forEach(r => linhas.push([TABS[k].label, r.empresa || r.nome || '', r.cnpj ? formatCnpj(r.cnpj) : '', TABS[k].step(r)[1]])));
   if (linhas.length === 1) return toast('Nada para exportar neste filtro', 'warn');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([paraCsv(linhas)], { type: 'text/csv;charset=utf-8' }));
   a.download = `pendencias-portal-${new Date().toISOString().slice(0, 10)}.csv`; document.body.appendChild(a); a.click();

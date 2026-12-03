@@ -285,7 +285,7 @@ export async function idsDaEquipe(fetcher) {
  *     funcionário do cliente que envia para as 14 filiais do grupo não é do escritório).
  * Sem autor, mantém o que já tinha ('indefinida'). minEmpresas: em quantos grupos diferentes o autor tem de aparecer (3; 6 se a leitura for grande).
  */
-export function classificarAutores(docs, { minEmpresas, equipeIds } = {}) {
+export function classificarAutores(docs, { minEmpresas, equipeIds, forcarEquipe = false } = {}) {
   const empresasDe = new Map(), eu = new Set();
   const nEmp = new Set(docs.map(grupoDe)).size;
   const min = minEmpresas || (nEmp >= 30 ? 6 : 3);
@@ -295,7 +295,8 @@ export function classificarAutores(docs, { minEmpresas, equipeIds } = {}) {
     (empresasDe.get(d.autor) || empresasDe.set(d.autor, new Set()).get(d.autor)).add(grupoDe(d));
   }
   const naEquipe = equipeIds && equipeIds.size ? [...empresasDe.keys()].filter(g => equipeIds.has(normGuid(g))) : [];
-  const exato = naEquipe.length > 0;
+  // 0.45.25: na releitura rápida (só as treinadas) pode não haver ninguém da equipe no subconjunto; com a lista da equipe em mãos vale o método exato mesmo assim
+  const exato = naEquipe.length > 0 || (forcarEquipe && !!(equipeIds && equipeIds.size));
   // 0.45.21: a lista da equipe é só de ativos; quem saiu e enviou arquivos em muitas empresas (10 ou mais: um cliente quase nunca passa disso) continua sendo do escritório
   const muitas = Math.max(min * 2, 10);
   const esc = exato ? new Set([...naEquipe, ...[...empresasDe].filter(([g, e]) => e.size >= muitas).map(([g]) => g)]) : new Set([...empresasDe].filter(([g, e]) => e.size >= min).map(([g]) => g));
@@ -503,7 +504,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
       // cadência adaptativa: quanto mais linhas já lidas, mais caro é entregar um parcial
       if (onParcial && !gravando && Date.now() - ultimo >= (cadaParcialMs === 0 ? 0 : Math.max(cadaParcialMs, Math.min(15000, docs.length * 0.15)))) {
         ultimo = Date.now();
-        const copia = docs.map(d => ({ ...d })); const aut = classificarAutores(copia, { equipeIds });
+        const copia = docs.map(d => ({ ...d })); const aut = classificarAutores(copia, { equipeIds, forcarEquipe: rapido });
         // em segundo plano: a leitura segue enquanto o parcial é gravado (um de cada vez; o próximo espera este terminar)
         gravando = Promise.resolve(onParcial({ docs: copia, empresas: empresas.slice(), ver: { ...ver }, verEmpresa: { ...verEmpresa }, qualidade: { ...resumo(copia), autores: aut } })).catch(() => {}).finally(() => { gravando = null; });
         if (cadaParcialMs === 0) await gravando;      // testes que pedem todo parcial esperam cada um
@@ -539,7 +540,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   q.motivosRepetidas = [...repetidas].sort((x, y) => y[1] - x[1]).slice(0, 4).map(([motivo, n]) => ({ motivo, n }));
   { const por = new Map(); for (const m of ultimoErro.values()) por.set(m, (por.get(m) || 0) + 1); q.motivosFalha = [...por].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([motivo, n]) => ({ motivo, n })); }
   if (fatal) throw fatal;
-  const aut = classificarAutores(docs, { equipeIds });
+  const aut = classificarAutores(docs, { equipeIds, forcarEquipe: rapido });
   const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, confere: { ...ESTAT.confere }, modo: base ? base.modo : 'inteira' });
   return { docs, empresas, qualidade: q, ver, verEmpresa, marcas };
 }

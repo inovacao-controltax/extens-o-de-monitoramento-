@@ -32,6 +32,7 @@ export const MOTIVOS_PERM = {
   'formato': 'O cadastro veio num formato que a extensão não conhece; não foi alterado',
   'sem-leitura': 'Não deu para ler o cadastro antes; não foi alterado',
   'recusado': 'O Gestta recusou',
+  'reversao-falhou': 'A resposta do Gestta não bateu e a devolução da lista de antes também falhou: confira o cadastro desta pessoa no Gestta (pode estar sem outras permissões) e parei',
   'conferencia': 'A resposta do Gestta não bateu (outra permissão mudou): a lista de antes foi devolvida e parei',
   'sem-permissao': 'O Gestta recusou por falta de permissão (401/403): parei',
 };
@@ -65,7 +66,12 @@ export async function tirarPermissao(itens, codigo, { ler, escrever, parar, onPr
       let volta = listaDoCadastro(corpoDe(r));
       if (!volta) { try { volta = listaDoCadastro(await ler(urlUsuario(it.id))); } catch (e) { volta = null; } }      // 0.45.22: resposta sem a lista: confere relendo o cadastro, nunca aceita sem conferir
       const bate = !!volta && (volta.length === depois.length && depois.every(x => volta.some(y => mesma(x, y))) && !volta.some(y => mesma(y, codigo)));
-      if (!bate) { const pv = pedidoPermissao(it.id, antes); if (permissaoPermitida(pv)) await escrever(pv); falha('conferencia'); parou = 'conferencia'; break; }
+      if (!bate) {
+        // 0.45.25: devolve a lista de antes SEM perder o que já foi feito se a aba fechou, e diz a verdade se a devolução também falhou
+        const pv = pedidoPermissao(it.id, antes); let rv = null;
+        if (permissaoPermitida(pv)) { try { rv = await escrever(pv); } catch (e) { rv = { status: 0 }; } }
+        falha(ok2xx(rv) ? 'conferencia' : 'reversao-falhou'); parou = 'conferencia'; break;
+      }
       feitos.push({ id: it.id, nome: it.nome, tirou: tirar }); seguidos = 0;
     } else if (r && (r.status === 401 || r.status === 403)) { falha('sem-permissao'); parou = 'sem-permissao'; break; }
     else { falha('recusado'); if (++seguidos >= 3) { parou = 'erros'; break; } }

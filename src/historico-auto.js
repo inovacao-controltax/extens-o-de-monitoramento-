@@ -18,7 +18,7 @@ export async function rodarHistorico() {
     const notif = r['monitor-notificacoes'] || null, solic = r['monitor-solicitacoes'] || null, h = r[CHAVE_HIST] || null;
     const gest = r['monitor-gestta'] || null, dem = r['monitor-demanda'] || null, modelo = r['monitor-pastas-modelo'] || null;
     const real = snap && snap.fonte === 'onvio' && !snap.lendo && !snap.parcial && snap.qualidade && snap.qualidade.lidas > 0;
-    const fontes = [real ? Math.max(snap.coletadoEm || 0, snap.rapidaEm || 0) : 0, notif ? notif.em : 0, solic ? solic.em : 0, (cfg.trained || []).length, cfg.diasSemEnvio, JSON.stringify(cfg.silenciadas || []), gest ? gest.coletadoEm : 0, dem ? dem.em : 0, modelo ? modelo.em : 0].join('|');
+    const fontes = [real ? Math.max(snap.coletadoEm || 0, snap.rapidaEm || 0) : 0, notif ? notif.em : 0, solic ? solic.em : 0, (cfg.trained || []).length, cfg.diasSemEnvio, JSON.stringify(cfg.silenciadas || []), gest ? gest.coletadoEm : 0, dem ? dem.em : 0, modelo ? modelo.em : 0, JSON.stringify((cfg.trained || []).map(t => [t.cnpj, t.treinadoEm, t.demanda])), cfg.filePattern, JSON.stringify(cfg.allowedFolders || []), cfg.carenciaTreinoDias, JSON.stringify(cfg.notifModelo || null), cfg.gesttaPermNaoRec].join('|');      // 0.45.25: a conta também refaz quando muda o CONTEÚDO da lista de treinados, o padrão de nome, as pastas ou o modelo (antes só o tamanho da lista)
     if (h && h.fontes === fontes) return;                       // nada mudou desde a última conta
     const prontos = new Set();
     if (real) { prontos.add('nomenclatura'); prontos.add('pastas'); }

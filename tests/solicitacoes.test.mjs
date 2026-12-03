@@ -71,6 +71,11 @@ test('lista sem acesso (403/404) não derruba as outras e é avisada; sessão ca
   assert.deepEqual(r.semAcesso, ['geral']);
   await assert.rejects(lerEnviosPorSolicitacao(async () => { throw new AuthError('sessão'); }, ['10'], JANELA), AuthError);
   assert.deepEqual((await lerEnviosPorSolicitacao(async () => ({ items: [] }), [], {})).porCodigo, {});
+  // 0.45.25: o leitor real devolve 401/403 como AuthError('HTTP 403'); numa lista isso é "sem acesso", e só o AuthError sem código interrompe
+  const b = fakeSolic({});
+  const via = async url => { if (/employees-registrations/.test(url)) throw new AuthError('HTTP 403'); return b.f(url); };
+  const r2 = await lerEnviosPorSolicitacao(via, null, JANELA);
+  assert.ok(r2.semAcesso.includes('cadEmpregado'));
 });
 
 const trained = [{ empresa: 'Alfa', cnpj: '1', treinadoEm: '2026-08-01', demanda: ['Fiscal'] }, { empresa: 'Beta', cnpj: '2', treinadoEm: '2026-08-01', demanda: [] }];
