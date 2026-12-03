@@ -11,3 +11,7 @@ NODE_PATH=$(npm root -g) node tests/e2e/ver-no-onvio.e2e.cjs
 Variáveis: `EXT` (pasta da extensão; padrão a raiz do repositório) e `SAIDA` (pasta das capturas de tela; padrão a pasta temporária).
 
 `ver-no-onvio.e2e.cjs` confere o fluxo inteiro: Corrigir, "Ver no Onvio", a extensão na frente com o Renomear aberto durante a espera, o Onvio recarregando e abrindo o renomear com o nome novo, e o Voltar caindo na mesma linha com **uma** confirmação aberta. Falha (código de saída diferente de zero) se algo sair do esperado.
+
+`painel.e2e.cjs` semeia uma leitura simulada (arquivos, pastas, notificações e permissões do Gestta) e percorre todas as abas do painel, a gaveta "Ver aqui" de cada uma e a confirmação de cada correção (abrindo e cancelando, sem escrever nada). Falha se aparecer erro de página ou se uma aba esperada vier vazia. É a rede de proteção para reorganizar o `hub/hub.js`.
+
+Verificação estática: `eslint src hub` (config em `eslint.config.mjs`) acusa nome indefinido, duplicado ou usado antes de existir, o que `node --check` não pega ao mover código entre módulos.

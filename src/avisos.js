@@ -32,7 +32,7 @@ export const avisosDe = cfg => {
   const a = (cfg && cfg.avisos) || {};
   return { ...AVISOS_PADRAO, ...a, tipos: { ...AVISOS_PADRAO.tipos, ...(a.tipos || {}) } };
 };
-export const estadoNovo = e => ({ iniciado: false, chaves: {}, ultimoEm: 0, resumoDia: '', ultimaParada: 0, ...(e || {}), chaves: { ...((e && e.chaves) || {}) } });
+export const estadoNovo = e => ({ iniciado: false, ultimoEm: 0, resumoDia: '', ultimaParada: 0, ...(e || {}), chaves: { ...((e && e.chaves) || {}) } });
 
 /** Dentro da janela de avisos? (dia útil e horário de trabalho, se a pessoa deixou assim) */
 export function noHorario(agora, av) {
