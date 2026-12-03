@@ -69,6 +69,7 @@ export async function lerEnviosPorSolicitacao(fetcher, alvos, { desde, recorte, 
   if (codigos && !codigos.size) return { porCodigo: {}, lidas, tramites, limitada, semAcesso };
   await emLotes(listas.map(L => async () => {
     for (let pag = 1; pag <= maxPaginas; pag++) {
+      if (pag === maxPaginas) limitada = true;      // 0.45.26: chegar à última página permitida é corte (antes cortava sem dizer; quem ficou além parecia "sem envio")
       let d;
       try { d = await fetcher(`${API}${L.lista}?itemsPerPage=200&pageIndex=${pag}&orderBy=${encodeURIComponent('lastUpdated desc')}&expand=clientExpanded`); }
       catch (e) {
@@ -86,7 +87,7 @@ export async function lerEnviosPorSolicitacao(fetcher, alvos, { desde, recorte, 
         if (recorte && lu && lu >= recorte && (!cr || cr < recorte || exatas.has(cod)) && typeof it.id === 'string') g.cand.push({ id: it.id, lu, L });
       }
       const ult = itens.length ? dia(itens[itens.length - 1].lastUpdated) : '';
-      if (itens.length < 200 || !ult || (desde && ult < desde)) break;
+      if (itens.length < 200 || !ult || (desde && ult < desde)) { if (pag === maxPaginas) limitada = false; break; }
       if (pausa) await pausa(60);
     }
   }), paralelo);

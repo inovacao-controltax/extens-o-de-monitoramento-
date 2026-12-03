@@ -183,3 +183,11 @@ test('leitura leve: só os cadastros (sem contar tarefas) e a junção com a lei
   assert.ok(nova.users.every(u => 'tarefasAtivas' in u));                                          // o resto da leitura completa fica
   assert.equal(nova.users.length, guardada.users.length);
 });
+test('0.45.26: 403 no cadastro de UMA pessoa deixa só ela de fora; recusa de todas é falta de acesso', async () => {
+  const api = fakeGestta({ n: 12 });
+  const um = async (m, url, c) => (new RegExp('/admin/company/user/' + id(3) + '$').test(url) ? { status: 403, ct: 'application/json', body: '{}' } : api(m, url, c));
+  const r = await lerFuncionarios(criarLeitor(um), {});
+  assert.equal(r.users.length, 11); assert.ok(r.qualidade.falhas >= 1);
+  const todos = async (m, url, c) => (/\/admin\/company\/user\/[0-9a-f]{24}$/.test(url) ? { status: 403, ct: 'application/json', body: '{}' } : api(m, url, c));
+  await assert.rejects(lerFuncionarios(criarLeitor(todos), {}), AuthError);
+});

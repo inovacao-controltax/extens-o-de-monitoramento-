@@ -27,6 +27,9 @@ export function montarDiagnostico({ versao, navegador, agora = Date.now(), confi
     L.push(`Terminou em: ${hora(s.coletadoEm)} · parcial: ${sn(s.parcial)} · lendo agora: ${sn(snapshot && snapshot.lendo)}`);
     L.push(`Empresas lidas: ${n(q.lidas)} de ${n(s.totalEmpresas)} · falhas: ${n(q.falhas)} · arquivos: ${n((s.docs || []).length)} · truncadas: ${n(q.truncadas)}`);
     L.push(`Autores: método ${n(q.autores && q.autores.metodo)} · modo da leitura: ${n(q.modo)} · reaproveitados: ${n(q.reaproveitados)}`);
+    const velhos = (s.docs || []).filter(d => d.velho).length;
+    if (velhos) L.push(`Arquivos mantidos da leitura anterior (a empresa falhou nesta): ${velhos}`);
+    if (q.listasCortadas) L.push(`ATENÇÃO: ${q.listasCortadas} lista(s) cortada(s) no limite de 40 páginas.`);
     const semId = (s.docs || []).filter(d => d.arquivo && (!d.docId || !d.pastaId)).length;
     if (semId) L.push(`ATENÇÃO: ${semId} arquivo(s) sem identificador (leitura antiga): rode "Coletar do Onvio" de novo.`);
   } else L.push('Nenhuma coleta real guardada (o painel mostra dados de exemplo).');

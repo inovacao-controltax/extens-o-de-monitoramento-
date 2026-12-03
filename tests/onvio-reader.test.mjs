@@ -121,6 +121,7 @@ test('coleta: falha numa empresa não derruba as outras; erro de sessão derruba
   const g = async u => { if (u.includes('primaryAssociationId=f1')) throw new Error('HTTP 500'); return f(u); };
   const r = await coletar(g, clientes, { conhecidas: ['Pessoal', 'Fiscal'] });
   assert.equal(r.qualidade.falhas, 1); assert.equal(r.qualidade.lidas, 1);
+  assert.equal(r.falharam.length, 1);       // 0.45.26: o nome de quem falhou volta, para a leitura guardada manter os arquivos dele
   const h = async () => { throw new AuthError('HTTP 401'); };
   await assert.rejects(() => coletar(h, clientes), AuthError);
 });
@@ -903,4 +904,13 @@ test('0.45.22: pasta com mais de 20 páginas é marcada como truncada em vez de 
   assert.equal(chamadas, 20); assert.equal(r.length, 2000); assert.equal(r.truncado, true);
   const curta = async () => ({ items: [{ id: '1', name: 'a', type: 'document' }], hasMore: false });
   assert.equal((await filhosDe(curta, 'Folders', 'F1', null)).truncado, false);
+});
+test('0.45.26: lista da equipe sem totais continua enquanto a página vier cheia', async () => {
+  const g = n => n.toString(16).padStart(32, '0');
+  const paginas = [Array.from({ length: 500 }, (_, i) => ({ id: g(i + 1), name: 'F' + i })), Array.from({ length: 3 }, (_, i) => ({ id: g(1000 + i), name: 'G' + i }))];
+  const f = async url => ({ items: paginas[Number(/pageIndex=(\d+)/.exec(url)[1])] || [] });
+  assert.equal((await listarEquipe(f)).length, 503);
+  assert.equal((await idsDaEquipe(f)).size, 503);
+  const curta = async () => ({ items: [{ id: g(1), name: 'A' }] });
+  assert.equal((await listarEquipe(curta)).length, 1);
 });

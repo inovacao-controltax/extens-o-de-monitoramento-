@@ -5,7 +5,7 @@
 // Para sozinha com acesso de cliente, se a sessão cair ou se o Onvio pedir calma. Uma trava impede duas abas lendo ao mesmo tempo.
 import { textoErro } from './erros.js';
 import { registrarErro } from './registro-erros.js';
-import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, planoLeitura, baseIncremental, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
+import { comRetentativa, guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, planoLeitura, baseIncremental, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
 import { loadConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from './config.js';
 export const CHAVE_PASTAS_MODELO = 'monitor-pastas-modelo';
 import { loadSnapshot, saveSnapshot, saveSnapshotCompleto, loadSnapshotCompleto, duracaoDe as duracao } from './snapshot.js';
@@ -127,7 +127,9 @@ async function leituraCompleta(cfg, avisa) {
   const plano = planoLeitura(anterior, { equipeIds });
   const baseInc = plano.modo === 'inteira' ? null : baseIncremental(anterior, plano);
   const inteira = plano.modo !== 'reusar', ca = (anterior && anterior.confere) || { iguais: 0, diferentes: 0 };
-  const montar = (r, parcial) => ({ fonte: 'onvio', coletadoEm: Date.now(), docs: r.docs, empresas: r.empresas || [], ver: r.ver || {}, verEmpresa: r.verEmpresa || {}, totalEmpresas: ativas, qualidade: r.qualidade, parcial, lendo: parcial, falhaCnd: falhaCnd || '', auto: true, via: base.via || '',
+  const falhou = r => new Set(r.falharam || []);
+  const comVelhos = r => { const f = falhou(r); return f.size && anterior && Array.isArray(anterior.docs) ? r.docs.concat(anterior.docs.filter(d => f.has(d.cnpj || d.empresa)).map(d => ({ ...d, velho: true }))) : r.docs; };      // 0.45.26: empresa que falhou mantém os arquivos da leitura anterior
+  const montar = (r, parcial) => ({ fonte: 'onvio', coletadoEm: Date.now(), docs: parcial ? r.docs : comVelhos(r), empresas: r.empresas || [], ver: r.ver || {}, verEmpresa: r.verEmpresa || {}, totalEmpresas: ativas, qualidade: r.qualidade, parcial, lendo: parcial, falhaCnd: falhaCnd || '', auto: true, via: base.via || '',
     marcas: parcial ? (anterior && anterior.marcas) || {} : r.marcas || {},
     leitura: plano.modo, motivoInteira: plano.motivo || '',
     inteiraEm: !inteira || parcial ? (anterior && anterior.inteiraEm) || 0 : Date.now(),
@@ -186,7 +188,7 @@ function marcasDepois(antes, r) {
 
 /** Notificações da equipe do escritório (poucas chamadas): lê toda a equipe e guarda só nome, estado e sim/não. Falha aqui não derruba a leitura das empresas. */
 async function lerNotifs(cfg) {
-  const { f } = criarFetcher();
+  const { f: f0 } = criarFetcher(), f = comRetentativa(f0, { base: 400 });      // 0.45.26
   const r = await lerNotificacoesEscritorio(f, { pausa, campos: { email: cfg.notifCampoEmail, sistema: cfg.notifCampoSistema }, modelo: cfg.notifModelo });
   await st().set({ [CHAVE_NOTIF]: { fonte: 'onvio', em: Date.now(), total: r.total, recusados: r.recusados || 0, campos: r.campos, modelo: r.modelo, itens: r.itens } });
 }
@@ -204,7 +206,7 @@ export async function rodarNotifs() {
     if (e && e.estado !== 'lendo' && Date.now() - e.em < 90 * 1000) return;                      // falhou há pouco: espera 90 s (era 5 min)
     lendoNotif = true;
     await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'lendo', em: Date.now() } });
-    const { f } = criarFetcher();
+    const { f: f0 } = criarFetcher(), f = comRetentativa(f0, { base: 400 });      // 0.45.26: um 5xx isolado não derruba a leitura inteira
     try { const perfil = perfilDaSessao(await f(API + 'security/v1/session-and-bindings')); if (perfil === 'cliente') { await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'cliente', em: Date.now(), msg: 'Acesso de cliente: não lê.' } }); return; } } catch (x) { /* só informativa */ }
     await comEsperaDeSessao(() => lerNotifs(cfg));
     await st().set({ [CHAVE_NOTIF_ESTADO]: { estado: 'ok', em: Date.now() } });
@@ -244,7 +246,7 @@ export async function rodarSolicitacoes() {
     if (!guardado || !guardado.clientes) return;       // a lista de clientes vem da leitura principal; sem ela as Solicitações esperam (nunca refaz a lista aqui)
     lendoSolic = true;
     await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'lendo', em: agora } });
-    const { f } = criarFetcher();
+    const { f: f0 } = criarFetcher(), f = comRetentativa(f0, { base: 400 });      // 0.45.26
     try { if (perfilDaSessao(await f(API + 'security/v1/session-and-bindings')) === 'cliente') { await st().set({ [CHAVE_SOLIC_ESTADO]: { estado: 'cliente', em: Date.now() } }); return; } } catch (x) { /* só informativa */ }
     const ativos = guardado.clientes.filter(c => c.codigo && c.cnpj && !c.inativo);
     const codCnpj = {}; for (const c of ativos) codCnpj[String(c.codigo)] = c.cnpj;

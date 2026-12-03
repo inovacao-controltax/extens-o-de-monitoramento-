@@ -151,6 +151,7 @@ async function paginar(fetcher, caminho, pausa, onPagina) {
   if (onPagina) onPagina(itens.length, total);
   if (itens.length < 100 || (total && itens.length >= total)) return itens;
   if (paginas > 1) {
+    if (paginas > 40) ESTAT.listasCortadas++;      // 0.45.26: lista com mais de 40 páginas (4.000 itens) é cortada: conta, para aparecer no diagnóstico
     const resto = await emParalelo(Array.from({ length: Math.min(paginas, 40) - 1 }, (_, k) => async () => { const d = await fetcher(urlPagina(caminho, k + 2)); const l = listaDe(d); if (onPagina) onPagina(null, total, l.length); return l; }), 4);
     resto.forEach(l => itens.push(...l));
     return itens;
@@ -159,6 +160,7 @@ async function paginar(fetcher, caminho, pausa, onPagina) {
     const d = await fetcher(urlPagina(caminho, pagina)); const lote = listaDe(d); itens.push(...lote);
     if (onPagina) onPagina(itens.length, total);
     if (lote.length < 100) break;
+    if (pagina === 40) ESTAT.listasCortadas++;
     if (pausa) await pausa(150);
   }
   return itens;
@@ -206,7 +208,7 @@ export const tamanhoDaPagina = () => TAM_PAGINA;
 const URL_FILHOS = (tipo, id, de, n = TAM_PAGINA) => `${API}storage/v2/${tipo}/${encodeURIComponent(id)}/children?from=${de}&pageSize=${n}&sort=name:asc&containersOnly=false&trashed=false&countDocuments=false&calculateLocks=true`;
 
 /** O que a leitura deixou de pedir ao Onvio sem perder nada (para o Desempenho): zerado a cada coleta. */
-export const ESTAT = { pastasVazias: 0, paginasPoupadas: 0, reaproveitados: 0, confere: { iguais: 0, diferentes: 0 }, datas: { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 } };
+export const ESTAT = { listasCortadas: 0, pastasVazias: 0, paginasPoupadas: 0, reaproveitados: 0, confere: { iguais: 0, diferentes: 0 }, datas: { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 } };
 // Medição (só contagem, nada muda na leitura): a data de alteração que o Onvio dá a uma pasta acompanha o que entra lá dentro, até nas subpastas?
 // Se sempre acompanhar, a leitura pode pular as pastas que não mudaram desde a última leitura. "ok" = nada dentro é mais novo que a data da pasta.
 const quando = v => { const t = Date.parse(v || ''); return isNaN(t) ? 0 : t; };
@@ -272,8 +274,8 @@ export async function idsDaEquipe(fetcher) {
       const ver = (o, prof) => { for (const v of Object.values(o)) { if (typeof v === 'string' && GUID.test(v)) ids.add(normGuid(v)); else if (v && typeof v === 'object' && !Array.isArray(v) && prof < 2) ver(v, prof + 1); } };
       ver(x, 0);
     }
-    const total = Number(d && d.totalItems) || 0, paginas = Number(d && d.totalPages) || 1;
-    if (pag + 1 >= paginas || (total && vistos >= total)) break;
+    const total = Number(d && d.totalItems) || 0, paginas = Number(d && d.totalPages) || 0, cheia = listaDe(d).length >= 500;
+    if (paginas ? pag + 1 >= paginas : (total ? vistos >= total : !cheia)) break;      // 0.45.26: sem totais, só para quando a página vem curta (antes parava na 1ª)
   }
   return ids;
 }
@@ -475,7 +477,7 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   if (prioridade && prioridade.size) alvo = [...alvo.filter(ehPrior), ...alvo.filter(c => !ehPrior(c))];
   alvo = alvo.slice(0, limite > 0 ? limite : undefined);
   const docs = [], q = { empresas: alvo.length, lidas: 0, falhas: 0, semProjeto: 0, truncadas: 0, semCnpj: 0, docs: 0, origemIndefinida: 0 };
-  ESTAT.pastasVazias = 0; ESTAT.paginasPoupadas = 0; ESTAT.reaproveitados = 0; ESTAT.confere = { iguais: 0, diferentes: 0 }; ESTAT.datas = { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 };
+  ESTAT.listasCortadas = 0; ESTAT.pastasVazias = 0; ESTAT.paginasPoupadas = 0; ESTAT.reaproveitados = 0; ESTAT.confere = { iguais: 0, diferentes: 0 }; ESTAT.datas = { projetos: 0, projetosOk: 0, pastas: 0, pastasOk: 0 };
   let i = 0, fatal = null, ultimo = 0, gravando = null, recusasSessao = 0;
   const ver = base && base.ver ? { ...base.ver } : {}, verEmpresa = {}, marcas = {}, chaveDe = c => c.cnpj || c.nome || '';
   const antesDe = c => { if (!base || !base.porEmpresa) return null; const a = base.porEmpresa.get(chaveDe(c)); return a ? { ...a, reusar: base.modo === 'reusar', conferir: base.modo === 'conferir', pastas: !!base.pastas, amostra: base.amostra } : null; };
@@ -541,8 +543,10 @@ export async function coletar(fetcher, clientes, { limite = 0, pausa, onProgress
   { const por = new Map(); for (const m of ultimoErro.values()) por.set(m, (por.get(m) || 0) + 1); q.motivosFalha = [...por].sort((x, y) => y[1] - x[1]).slice(0, 6).map(([motivo, n]) => ({ motivo, n })); }
   if (fatal) throw fatal;
   const aut = classificarAutores(docs, { equipeIds, forcarEquipe: rapido });
-  const fim = resumo(docs); Object.assign(q, { docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, confere: { ...ESTAT.confere }, modo: base ? base.modo : 'inteira' });
-  return { docs, empresas, qualidade: q, ver, verEmpresa, marcas };
+  const fim = resumo(docs); Object.assign(q, { listasCortadas: ESTAT.listasCortadas, docs: fim.docs, origemIndefinida: fim.origemIndefinida, autores: aut, pastasVaziasPuladas: ESTAT.pastasVazias, paginasPoupadas: ESTAT.paginasPoupadas, datasPastas: { ...ESTAT.datas }, reaproveitados: ESTAT.reaproveitados, confere: { ...ESTAT.confere }, modo: base ? base.modo : 'inteira' });
+  // 0.45.26: quem falhou em todas as passadas devolve o nome, para a leitura guardada manter os arquivos que já tinha (marcados `velho`), em vez de sumir da tela
+  const falharam = [...ultimoErro.keys()].map(c => c.cnpj || c.nome).filter(Boolean);
+  return { docs, empresas, qualidade: q, ver, verEmpresa, marcas, falharam };
 }
 
 // ---------- Diagnóstico (só nomes de campos, nunca valores) ----------
@@ -722,8 +726,8 @@ export async function listarEquipe(fetcher) {
   for (let pag = 0; pag < 5; pag++) {
     const d = await fetcher(`${API}br-payroll-sr/v1/employees?itemsPerPage=500&pageIndex=${pag}`);
     for (const x of listaDe(d)) if (x && x.id != null && !por.has(String(x.id))) por.set(String(x.id), { id: String(x.id), contactId: String(x.contactId || ''), nome: String(x.name || '') });
-    const total = Number(d && d.totalItems) || 0, paginas = Number(d && d.totalPages) || 1;
-    if (pag + 1 >= paginas || (total && por.size >= total)) break;
+    const total = Number(d && d.totalItems) || 0, paginas = Number(d && d.totalPages) || 0, cheia = listaDe(d).length >= 500;
+    if (paginas ? pag + 1 >= paginas : (total ? por.size >= total : !cheia)) break;      // 0.45.26: sem totais, só para quando a página vem curta
   }
   return [...por.values()];
 }
