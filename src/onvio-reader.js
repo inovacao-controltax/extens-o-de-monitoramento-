@@ -295,7 +295,9 @@ export function classificarAutores(docs, { minEmpresas, equipeIds } = {}) {
   }
   const naEquipe = equipeIds && equipeIds.size ? [...empresasDe.keys()].filter(g => equipeIds.has(normGuid(g))) : [];
   const exato = naEquipe.length > 0;
-  const esc = exato ? new Set(naEquipe) : new Set([...empresasDe].filter(([g, e]) => e.size >= min).map(([g]) => g));
+  // 0.45.21: a lista da equipe é só de ativos; quem saiu e enviou arquivos em muitas empresas (10 ou mais: um cliente quase nunca passa disso) continua sendo do escritório
+  const muitas = Math.max(min * 2, 10);
+  const esc = exato ? new Set([...naEquipe, ...[...empresasDe].filter(([g, e]) => e.size >= muitas).map(([g]) => g)]) : new Set([...empresasDe].filter(([g, e]) => e.size >= min).map(([g]) => g));
   eu.forEach(g => esc.add(g));
   for (const d of docs) {
     if (!d.arquivo) { delete d.autor; delete d.eu; continue; }
@@ -304,7 +306,12 @@ export function classificarAutores(docs, { minEmpresas, equipeIds } = {}) {
   }
   return { distintos: empresasDe.size, escritorio: esc.size, clientes: empresasDe.size - esc.size, minEmpresas: min, metodo: exato ? 'equipe' : 'heuristica', naEquipe: naEquipe.length };
 }
-const dia = v => { const s = String(v || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''; };
+// 0.45.21: a data de envio é o dia de Brasília (um envio às 22h30 de 30/11 chega como 01/12 em UTC); sem fuso no texto, vale o dia escrito
+const dia = v => {
+  const s = String(v || ''); if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return '';
+  if (/T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(s)) { const t = Date.parse(s); if (!Number.isNaN(t)) { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t); } catch (e) { /* usa o dia escrito */ } } }
+  return s.slice(0, 10);
+};
 
 /**
  * Pastas do padrão = as pastas de primeiro nível (projetos) da empresa modelo (Josué, 26/11/2026: EMPRESA EXEMPLO SIMPLES NACIONAL LTDA, código 9999,
