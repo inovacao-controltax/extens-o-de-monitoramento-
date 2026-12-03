@@ -422,7 +422,7 @@
       if (barra.telaPessoa) fecharTelaPessoa();          // "Cancelar" na tela do analista (nunca "Salvar")
       if (barra.telaRascunho) fecharRascunho();          // "Cancelar" no renomear do Onvio (nunca confirma)
       // 0.45.10 (Josué 02/12/2026): quem foi conferir o renomear no Onvio volta ao arquivo com a confirmação "Renomear?" já aberta, só falta apertar Renomear
-      abrir(voltaDe(a, acao === 'corrigir' || (acao === 'voltar' && !!a.rascunho)));
+      abrir(voltaDe(a, acao === 'corrigir' || (acao === 'voltar' && !!(a.rascunho || a.acao))));
     }));
     setTimeout(() => { const p = vp.querySelector('button.p') || vp.querySelector('[data-a="voltar"]'); try { p && p.focus({ preventScroll: true }); } catch (e) { /* sem foco */ } }, 50);
   }
@@ -926,7 +926,7 @@
     // 0.45.6 (Josué 02/12/2026: "voltou a sair da tela que eu tava"): em TODO pedido a extensão fica na frente, na tela em que a pessoa estava, até o Onvio de baixo
     // estar pronto; só então sai (liberarCobertura). Nada de sair antes de a tela do Onvio estar à mostra.
     origemCamada = alvo.origem || '';
-    ultimoVer = { k: alvo.k, id: alvo.id, rascunho: !!alvo.rascunho, arq: alvo.destaque || '', pasta: pastaDe(alvo), em: Date.now() };
+    ultimoVer = { k: alvo.k, id: alvo.id, rascunho: !!(alvo.rascunho || alvo.acao), arq: alvo.destaque || '', pasta: pastaDe(alvo), em: Date.now() };
     if (alvo.ficar) { /* fica como está */ } else mostrarCobertura('Abrindo o Onvio…', true);
     // notificações sem endereço aprendido e já no Portal do Cliente: não recarrega, vai pelo menu desta página mesmo
     const modo = alvo.roteiro === 'notif' && ver.ehPortal(location.pathname) && alvo.url === ver.PORTAL_INICIO ? 'ficar' : ver.comoNavegar(location.href, alvo.url);
@@ -945,7 +945,7 @@
   import(chrome.runtime.getURL('src/ver-portal.js')).then(async m => {
     ver = m;
     const g = (await chrome.storage.local.get(m.CHAVE_VER))[m.CHAVE_VER];
-    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; ultimoVer = { k: a.k, id: a.id, rascunho: !!a.rascunho, arq: a.destaque || '', pasta: pastaDe(a), em: Date.now() }; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
+    if (g && m.pedidoValeAqui(g, location.href)) { const a = m.alvoSeguro(g.alvo); if (a) { origemCamada = a.origem || ''; ultimoVer = { k: a.k, id: a.id, rascunho: !!(a.rascunho || a.acao), arq: a.destaque || '', pasta: pastaDe(a), em: Date.now() }; if (a.ficar) abrir({ k: a.k, id: a.id }); else mostrarCobertura('Procurando o item no Onvio…', true); mostrarBarra(a); } }
   }).catch(() => { /* extensão atualizada */ });
 
   // A aba diz o estado (como a do Control Onvio): número de pendências NOVAS ainda não vistas (histórico, fase 6; só mostra, quem marca como vista
