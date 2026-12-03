@@ -113,6 +113,8 @@
   // 0.45.14 (Josué 02/12/2026: "ainda não ta fazendo o que pedi"): quem conferiu o item no Onvio e volta à extensão pela bolinha, pelo ícone ou por Alt+Shift+O
   // (e não pelo botão Voltar da barra) também cai na mesma tela e no mesmo arquivo, com a confirmação do renomear aberta. Vale por 20 min e uma vez.
   let ultimoVer = null;
+  // 0.45.16: o quadro novo (criado depois de o Onvio recarregar) já nasce sabendo a linha do arquivo, sem depender de uma mensagem que pode chegar antes de ele estar pronto
+  const paramsVolta = () => ultimoVer && ultimoVer.id && Date.now() - ultimoVer.em < 20 * 60e3 ? `&volta=${encodeURIComponent(ultimoVer.k)}&linha=${encodeURIComponent(ultimoVer.id)}${ultimoVer.arq ? '&arq=' + encodeURIComponent(ultimoVer.arq) : ''}${ultimoVer.pasta ? '&pasta=' + encodeURIComponent(ultimoVer.pasta) : ''}` : '';
   const pastaDe = a => { const l = (a.linhas || []).find(x => x[0] === 'Pasta'); return l ? l[1] : ''; };
   const voltaDe = (a, corrigir) => ({ k: a.k, id: a.id, corrigir, arq: a.destaque || '', pasta: pastaDe(a) });
   function abrir(volta) {
@@ -223,7 +225,7 @@
   function garantirCamada() {
     if (!vivo()) return;
     const cortina = temCortina();
-    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; if (cortina) frame.style.opacity = '0'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1' + (origemCamada ? '&origem=' + encodeURIComponent(origemCamada) : '')); v.appendChild(frame); }
+    if (!frame) { frame = document.createElement('iframe'); frame.title = 'Hub de Monitoramento do Portal'; frame.allow = 'clipboard-write'; if (cortina) frame.style.opacity = '0'; frame.src = chrome.runtime.getURL('hub/hub.html?camada=1' + (origemCamada ? '&origem=' + encodeURIComponent(origemCamada) : '') + paramsVolta()); v.appendChild(frame); }
     if (cortina) { cv.style.visibility = 'hidden'; clearTimeout(tCortina); tCortina = setTimeout(tirarCortina, 8000); }
     v.hidden = false; b.hidden = true; abertoEm = Date.now(); ultimoBatimento = abertoEm;
   }
