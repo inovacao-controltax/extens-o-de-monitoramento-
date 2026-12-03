@@ -896,3 +896,11 @@ test('0.45.21: notificação só difere nas opções que a correção grava', ()
     { nome: 'B', contato: 'b', estado: 'configurado', cfg: { newTicketEmail: true, newTopicEmail: true, cndNova: true } }] };      // difere numa opção de Solicitações
   assert.deepEqual(checkNotificacoesOnvio(notif, {}).map(x => x.nome), ['B']);
 });
+test('0.45.22: pasta com mais de 20 páginas é marcada como truncada em vez de cortar em silêncio', async () => {
+  let chamadas = 0;
+  const cheia = async () => { chamadas++; return { items: Array.from({ length: 100 }, (_, i) => ({ id: String(chamadas * 1000 + i), name: 'a' + i, type: 'document' })), hasMore: true }; };
+  const r = await filhosDe(cheia, 'Folders', 'F1', null);
+  assert.equal(chamadas, 20); assert.equal(r.length, 2000); assert.equal(r.truncado, true);
+  const curta = async () => ({ items: [{ id: '1', name: 'a', type: 'document' }], hasMore: false });
+  assert.equal((await filhosDe(curta, 'Folders', 'F1', null)).truncado, false);
+});

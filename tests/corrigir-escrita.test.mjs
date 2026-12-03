@@ -63,3 +63,11 @@ test('parar a pedido e desfazer a rodada', async () => {
   const d2 = await desfazerNomes(r.feitos, { ler: o.ler, escrever: o.escrever, pausaMs: 0 });             // já voltou: o nome atual não é o novo
   assert.equal(d2.feitos.length, 0); assert.equal(d2.falhas[0].motivo, 'mudou');
 });
+test('0.45.22: nome novo sem caracteres de controle nem espaços nas pontas', () => {
+  const ped = n => pedidoRenomear({ pastaId: 'P1', docId: 'D1', novoNome: n });
+  assert.equal(escritaPermitida(ped('10-2026 Folha.pdf')), true);
+  assert.equal(escritaPermitida(ped('10-2026 Folha\u0000.pdf')), false);
+  assert.equal(escritaPermitida(ped('10-2026\nFolha.pdf')), false);
+  assert.equal(escritaPermitida(ped(' 10-2026 Folha.pdf')), false);
+  assert.equal(escritaPermitida(ped('10-2026 Folha.pdf ')), false);
+});

@@ -219,7 +219,7 @@ function contarDatas(regs) {
   }
 }
 export async function filhosDe(fetcher, tipo, id, pausa) {      // pausa só no modo suave; no rápido o limite geral cuida do ritmo
-  const out = [];
+  const out = []; out.truncado = false;      // 0.45.22: true se parou no limite de 20 páginas com mais itens (antes cortava sem avisar)
   for (let de = 1, n = 0; n < 20; n++) {
     let d;
     try { d = await fetcher(URL_FILHOS(tipo, id, de)); }
@@ -232,6 +232,7 @@ export async function filhosDe(fetcher, tipo, id, pausa) {      // pausa só no 
     const pedido = TAM_PAGINA, aceito = Number(pag.itemsPerPage) || 0, cheia = aceito && aceito === pedido ? pedido : 100;
     if (!lote.length || !(pag.hasMore === true || (pag.hasMore == null && lote.length >= cheia))) { if (pag.hasMore == null && lote.length >= 100 && cheia > 100) ESTAT.paginasPoupadas++; break; }
     de += lote.length;
+    if (n === 19) out.truncado = true;
     if (pausa) await pausa(200);
   }
   return out;
@@ -399,6 +400,7 @@ export async function lerEmpresa(fetcher, cliente, { pausa, profMax = 5, itensMa
     if (pausa) await pausa(120);
     const lidos = await Promise.all(lote.map(async no => ({ no, filhos: await filhosDe(fetcher, no.tipo, no.id, pausa) })));
     for (const { no, filhos } of lidos) {
+      if (filhos.truncado) truncado = true;
       const dup = repetidos(filhos.filter(ehPasta));
       for (const x of filhos) {
         if (++itens > itensMax) { truncado = true; break; }

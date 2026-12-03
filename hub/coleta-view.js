@@ -184,7 +184,7 @@ export async function renderColeta(root, { toast, onChanged }) {
     toast('Modo aprender ligado por 2 h');
   });
   await abaG(); await dadosG();
-  try { chrome.storage.onChanged.addListener((ch, area) => { if (area === 'local' && (ch['monitor-gestta'] || ch['monitor-gestta-estado'])) dadosG(); }); } catch (e) { /* nada */ }
+  try { const ouvirG = (ch, area) => { if (!root.isConnected) { chrome.storage.onChanged.removeListener(ouvirG); return; } if (area === 'local' && (ch['monitor-gestta'] || ch['monitor-gestta-estado'])) dadosG(); }; chrome.storage.onChanged.addListener(ouvirG); } catch (e) { /* nada */ }      // 0.45.22: o ouvinte sai quando a tela é fechada
   // Os dados do Onvio (e o Desempenho) acompanham a leitura: antes a tela ficava com o que havia quando foi aberta (ex.: "Parcial, 623 de 1056"
   // com a leitura já terminada). No máximo um redesenho por segundo; o ouvinte sai sozinho quando a tela da Coleta é fechada.
   try {
