@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { alvoSeguro, comoNavegar, casaTexto, pedidoValeAqui, urlDoOnvio, voltaDaUrl, voltaSegura, VALIDADE_VER_MS, PORTAL_INICIO, ehPortal, ehMenuConfig, ehMenuNotif, ehPagina404, ehCampoBusca, casaNome, partesEmComum, partesDoNome, paginaDe, ehIrAPagina, ehBotaoIr, secaoNotif, viaNotif, padraoSeguro, OPCOES_PADRAO, ehMenuGerenciar, ehItemRenomear, ehCancelar, nomeParaCampo } from '../src/ver-portal.js';
+import { paramsDaVolta, voltaDoAlvo, alvoSeguro, comoNavegar, casaTexto, pedidoValeAqui, urlDoOnvio, voltaDaUrl, voltaSegura, VALIDADE_VER_MS, PORTAL_INICIO, ehPortal, ehMenuConfig, ehMenuNotif, ehPagina404, ehCampoBusca, casaNome, partesEmComum, partesDoNome, paginaDe, ehIrAPagina, ehBotaoIr, secaoNotif, viaNotif, padraoSeguro, OPCOES_PADRAO, ehMenuGerenciar, ehItemRenomear, ehCancelar, nomeParaCampo } from '../src/ver-portal.js';
 
 test('"ver no portal": só endereço do Onvio do escritório', () => {
   assert.equal(urlDoOnvio('/staff/#/documents/folders/F3'), 'https://onvio.com.br/staff/#/documents/folders/F3');
@@ -151,4 +151,21 @@ test('"corrigir e ver rascunho": o renomear da tela do Onvio', () => {
   assert.equal(nomeParaCampo('', 'x.zip', '09-2026 x.zip'), '09-2026 x.zip');
   assert.equal(alvoSeguro({ k: 'nomenclatura', rascunho: { atual: 'a.pdf', novo: '10-2026 a.pdf' } }).rascunho.novo, '10-2026 a.pdf');
   assert.equal(alvoSeguro({ k: 'pastas', rascunho: { novo: 'x' } }).rascunho, null);
+});
+
+test('volta ao painel: o endereço leva tela, linha, nome e pasta, e corrigir só quando veio do renomear', () => {
+  const v = { k: 'nomenclatura', id: 'D1', arq: '09.zip', pasta: 'Fiscal/Apuração - ICMS-IPI-ISS', rascunho: true, em: 1000 };
+  const q = paramsDaVolta(v, 2000);
+  assert.deepEqual(voltaDaUrl('?camada=1' + q), { k: 'nomenclatura', id: 'D1', corrigir: true, arq: '09.zip', pasta: 'Fiscal/Apuração - ICMS-IPI-ISS' });
+  assert.ok(!/corrigir/.test(paramsDaVolta({ ...v, rascunho: false }, 2000)));
+  assert.equal(paramsDaVolta({ ...v, em: 1000 }, 1000 + 21 * 60e3), '');         // passou de 20 min
+  assert.equal(paramsDaVolta({ k: 'config', id: 'x' }), ''); assert.equal(paramsDaVolta(null), ''); assert.equal(paramsDaVolta({ k: 'pastas', id: '' }), '');
+  // nome com & e # não quebra o endereço
+  assert.equal(voltaDaUrl('?camada=1' + paramsDaVolta({ k: 'pastas', id: 'P9', arq: 'A&B #1', pasta: 'x' })).arq, 'A&B #1');
+});
+
+test('voltaDoAlvo: pega o destaque e a linha "Pasta" do alvo', () => {
+  const a = alvoSeguro({ k: 'nomenclatura', id: 'D1', titulo: 't', url: '', linhas: [['Empresa', 'Gama'], ['Pasta', 'Pessoal/2026'], ['Arquivo', 'x.pdf']], destaque: 'x.pdf' });
+  assert.deepEqual(voltaDoAlvo(a, true), { k: 'nomenclatura', id: 'D1', corrigir: true, arq: 'x.pdf', pasta: 'Pessoal/2026' });
+  assert.deepEqual(voltaDoAlvo({ k: 'envios', id: '1', linhas: [] }), { k: 'envios', id: '1', corrigir: false, arq: '', pasta: '' });
 });

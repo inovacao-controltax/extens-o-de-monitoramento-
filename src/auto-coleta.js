@@ -3,6 +3,8 @@
 // e entrega dados parciais ao painel a cada poucos segundos (o painel cresce enquanto lê). Terminada a leitura completa, relê só as
 // empresas prioritárias a cada 10 min e a leitura completa a cada `horasAuto`. SÓ LEITURA (mesma lista fechada de rotas).
 // Para sozinha com acesso de cliente, se a sessão cair ou se o Onvio pedir calma. Uma trava impede duas abas lendo ao mesmo tempo.
+import { textoErro } from './erros.js';
+import { registrarErro } from './registro-erros.js';
 import { guardar, limitado, idsDaEquipe, pastasDoModelo, coletar, listarClientes, perfilDaSessao, fetcherComFallback, precisaColetar, precisaRapida, mesclarEmpresas, planoLeitura, baseIncremental, lerNotificacoesEscritorio, AuthError, API } from './onvio-reader.js';
 import { loadConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from './config.js';
 export const CHAVE_PASTAS_MODELO = 'monitor-pastas-modelo';
@@ -276,7 +278,8 @@ export async function rodarAgora({ onEstado } = {}) {
     const res = await segurarAba(() => comEsperaDeSessao(() => (completa ? leituraCompleta(cfg, avisa) : leituraRapida(cfg, snap, avisa))));
     if (res && res.refazer) await segurarAba(() => leituraCompleta(cfg, avisa));      // a conferência achou diferença: a próxima já é inteira
   } catch (e) {
-    avisa({ estado: e instanceof AuthError ? 'sem_sessao' : 'erro', fimEm: Date.now(), msg: String(e && e.message || e).slice(0, 200) });
+    registrarErro('leitura-automatica', e);
+    avisa({ estado: e instanceof AuthError ? 'sem_sessao' : 'erro', fimEm: Date.now(), msg: textoErro(e).slice(0, 240) });
     // a leitura parou: o que já foi lido fica, mas a tela não pode continuar dizendo "lendo ao vivo"
     try { const s = await loadSnapshot(); if (s && s.lendo) await saveSnapshot({ ...s, lendo: false, parcial: true, interrompida: true }); } catch (x) { /* só o aviso */ }
   } finally { rodando = false; await soltar(); }

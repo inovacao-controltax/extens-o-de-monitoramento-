@@ -133,6 +133,16 @@ export function voltaDaUrl(search) {
   const q = new URLSearchParams(search || ''); const k = q.get('volta');
   return TIPOS_VER.includes(k) ? { k, id: txt(q.get('linha') || '', 200), corrigir: q.get('corrigir') === '1', ...extraVolta(q.get('arq'), q.get('pasta')) } : null;
 }
+/** O pedaço do endereço do painel que leva à mesma linha (volta, linha, arq, pasta e, se vier do renomear, corrigir=1). Vazio sem linha ou se o pedido já passou de 20 min. */
+export function paramsDaVolta(v, agora = Date.now()) {
+  if (!v || !v.id || !TIPOS_VER.includes(v.k) || (v.em && agora - v.em > 20 * 60e3)) return '';
+  return `&volta=${encodeURIComponent(v.k)}&linha=${encodeURIComponent(v.id)}${v.arq ? '&arq=' + encodeURIComponent(v.arq) : ''}${v.pasta ? '&pasta=' + encodeURIComponent(v.pasta) : ''}${v.rascunho ? '&corrigir=1' : ''}`;
+}
+/** Da barra do Onvio de volta ao painel: a linha, o nome e a pasta do arquivo (a linha "Pasta" do alvo) e se abre a confirmação. */
+export function voltaDoAlvo(a, corrigir = false) {
+  const l = ((a && a.linhas) || []).find(x => x[0] === 'Pasta');
+  return { k: a.k, id: a.id, corrigir: !!corrigir, arq: (a && a.destaque) || '', pasta: l ? l[1] : '' };
+}
 export function voltaSegura(m) {
   return m && TIPOS_VER.includes(m.k) ? { k: m.k, id: txt(m.id, 200), corrigir: m.corrigir === true, ...extraVolta(m.arq, m.pasta) } : null;
 }

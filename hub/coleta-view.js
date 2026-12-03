@@ -4,6 +4,9 @@ import { loadConfig, saveConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from '../s
 import { loadSnapshot, saveSnapshot, clearSnapshot, loadSnapshotCompleto, duracaoDe } from '../src/snapshot.js';
 import { confirmModal } from './config-view.js';
 import { copiarTexto } from '../src/copiar.js';
+import { textoErro } from '../src/erros.js';
+import { registrarErro, limparErros } from '../src/registro-erros.js';
+import { diagnosticoAgora } from '../src/diagnostico-tela.js';
 import { abaGestta, criarLeitorGestta } from '../src/gestta-tab.js';
 import { diagnosticarGestta, textoRelatorioGestta } from '../src/gestta-reader.js';
 
@@ -20,7 +23,7 @@ export async function renderColeta(root, { toast, onChanged }) {
         <input id="lim" class="num" type="number" min="0" value="20" inputmode="numeric"><span class="hint">0 = todas as empresas ativas (pode levar vários minutos). Comece com poucas para conferir.</span></div>
       <label class="chk"><input type="checkbox" id="auto"> Ler o Onvio sozinho, em segundo plano, quando os dados têm mais de 6 h (sem precisar clicar)</label>
       <label class="chk"><input type="checkbox" id="porTras"> Abrir o Onvio e o Gestta numa aba por trás quando a extensão precisar e eles não estiverem abertos (você continua na tela da extensão)</label>
-      <div class="row"><button class="btn" id="testar" type="button">Testar leitura</button><button class="btn" id="autoria" type="button" title="Mostra, numa amostra de empresas, quem a extensão acha que enviou cada arquivo (cliente ou escritório) e se isso bate com a lista de funcionários">Conferir autoria</button><button class="btn btn-primary" id="coletar" type="button">Coletar agora</button><button class="btn btn-ghost" id="parar" type="button" hidden>Parar</button></div>
+      <div class="row"><button class="btn" id="testar" type="button">Testar leitura</button><button class="btn" id="diag" type="button" title="Copia um resumo técnico (versões, contagens e últimos erros, sem nomes de empresas, CNPJ nem arquivos) para você enviar ao responsável">Copiar diagnóstico</button><button class="btn" id="autoria" type="button" title="Mostra, numa amostra de empresas, quem a extensão acha que enviou cada arquivo (cliente ou escritório) e se isso bate com a lista de funcionários">Conferir autoria</button><button class="btn btn-primary" id="coletar" type="button">Coletar agora</button><button class="btn btn-ghost" id="parar" type="button" hidden>Parar</button></div>
       <div id="prog" hidden><progress id="bar" max="1" value="0"></progress><span id="progtxt" class="note-txt"></span></div></section>
     <section class="card"><h2>Dados coletados</h2><div id="dados"></div></section>
     <section class="card"><h2>Notificações do escritório (Onvio)</h2>
@@ -75,7 +78,11 @@ export async function renderColeta(root, { toast, onChanged }) {
     });
   }
   const ocupado = v => { rodando = v; $('#testar').disabled = v; $('#coletar').disabled = v; $('#parar').hidden = !v; };
-  const falha = e => { const msg = e instanceof AuthError ? e.message : `Erro na leitura: ${e.message}`; $('#rel').textContent = msg; toast(msg, 'warn'); };
+  const falha = e => { registrarErro('coleta', e); const msg = e instanceof AuthError ? e.message : `Erro na leitura. ${textoErro(e)}`; $('#rel').textContent = msg; toast(msg, 'warn'); };
+
+  $('#diag').addEventListener('click', async () => {
+    try { const t = await diagnosticoAgora(); $('#rel').textContent = t; toast(await copiarTexto(t) ? 'Diagnóstico copiado. Cole na conversa com o responsável.' : 'Não consegui copiar; o diagnóstico está na caixa abaixo, selecione e copie.', 'ok'); } catch (e) { toast(textoErro(e), 'warn'); }
+  });
 
   $('#testar').addEventListener('click', async () => {
     ocupado(true); $('#rel').textContent = 'Lendo…'; $('#copiar').disabled = true;
@@ -131,7 +138,7 @@ export async function renderColeta(root, { toast, onChanged }) {
       const rep = await diagnosticarGestta(leitor, { chamadas: log, campo: $('#campo').value.trim(), permissao: $('#perm').value.trim() });
       $('#rel').textContent = textoRelatorioGestta(rep); $('#copiar').disabled = false;
       toast(rep.passos.every(p => p.ok) ? 'Gestta: leitura funcionando' : 'Gestta: leitura com problemas, veja o relatório', rep.passos.every(p => p.ok) ? 'ok' : 'warn');
-    } catch (e) { const m = e instanceof AuthError ? e.message : `Erro na leitura: ${e.message}`; $('#rel').textContent = m; toast(m, 'warn'); }
+    } catch (e) { registrarErro('coleta', e); const m = e instanceof AuthError ? e.message : `Erro na leitura. ${textoErro(e)}`; $('#rel').textContent = m; toast(m, 'warn'); }
     finally { $('#testarG').disabled = false; abaG(); }
   });
   $('#aprender').addEventListener('click', async () => {
@@ -161,7 +168,7 @@ export async function renderColeta(root, { toast, onChanged }) {
       const rep = await diagnosticarAutoria(f, clientes, { amostra: 12, prioridade, equipeIds, conhecidas: cfgA.allowedFolders, descer: DEPARTAMENTOS_LIDOS, pausa });
       $('#rel').textContent = textoRelatorioAutoria(rep); $('#copiar').disabled = false;
       toast(rep.vinculo ? 'Autoria exata: bate com a lista de funcionários' : 'Autoria por dedução: veja o relatório', rep.vinculo ? 'ok' : 'warn');
-    } catch (e) { const m = e instanceof AuthError ? e.message : `Erro na leitura: ${e.message}`; $('#rel').textContent = m; toast(m, 'warn'); }
+    } catch (e) { registrarErro('coleta', e); const m = e instanceof AuthError ? e.message : `Erro na leitura. ${textoErro(e)}`; $('#rel').textContent = m; toast(m, 'warn'); }
     finally { $('#autoria').disabled = false; }
   });
   $('#testarN').addEventListener('click', async () => {
@@ -175,7 +182,7 @@ export async function renderColeta(root, { toast, onChanged }) {
       const rep = await diagnosticarNotificacoes(f, { pausa, chamadas: log, via: f.via });
       $('#rel').textContent = textoRelatorioNotificacoes(rep) + `\n\nGuardado para a aba Notificações: ${lido.itens.length} funcionários (${lido.itens.filter(i => i.estado === 'configurado').length} com configuração salva). Usuário modelo: ${lido.modelo ? `${lido.modelo.nome} (${lido.modelo.estado === 'configurado' ? 'padrão lido' : lido.modelo.estado === 'nao-achado' ? 'não encontrado na equipe' : 'nunca salvou: abra as notificações dele no Onvio e clique em SALVAR sem mudar nada'})` : 'não definido'}.`; $('#copiar').disabled = false;
       toast(rep.passos.every(p => p.ok) ? 'Notificações: leitura funcionando' : 'Notificações: veja o relatório', rep.passos.every(p => p.ok) ? 'ok' : 'warn');
-    } catch (e) { const m = e instanceof AuthError ? e.message : `Erro na leitura: ${e.message}`; $('#rel').textContent = m; toast(m, 'warn'); }
+    } catch (e) { registrarErro('coleta', e); const m = e instanceof AuthError ? e.message : `Erro na leitura. ${textoErro(e)}`; $('#rel').textContent = m; toast(m, 'warn'); }
     finally { $('#testarN').disabled = false; aba(); }
   });
   $('#aprenderO').addEventListener('click', async () => {
