@@ -1,7 +1,7 @@
 import { criarFetcher, abaOnvio, pausa } from '../src/onvio-tab.js';
 import { listarClientes, coletar, diagnosticar, textoDoRelatorio, resumirChamadas, diagnosticarNotificacoes, lerNotificacoesEscritorio, idsDaEquipe, diagnosticarAutoria, textoRelatorioAutoria, textoRelatorioNotificacoes, AuthError } from '../src/onvio-reader.js';
 import { loadConfig, saveConfig, DEPARTAMENTOS_LIDOS, raizesParaLer } from '../src/config.js';
-import { loadSnapshot, saveSnapshot, clearSnapshot, loadSnapshotCompleto, duracaoDe } from '../src/snapshot.js';
+import { loadSnapshot, saveSnapshot, saveSnapshotCompleto, clearSnapshot, loadSnapshotCompleto, duracaoDe } from '../src/snapshot.js';
 import { confirmModal } from './config-view.js';
 import { copiarTexto } from '../src/copiar.js';
 import { textoErro } from '../src/erros.js';
@@ -107,7 +107,9 @@ export async function renderColeta(root, { toast, onChanged }) {
       const ativas = clientes.filter(c => !c.inativo && c.ids.length).length;
       const r = await coletar(f, clientes, { limite: lim, pausa, conhecidas, descer: DEPARTAMENTOS_LIDOS, parar: () => parar,
         onProgresso: p => { $('#bar').max = p.total || 1; $('#bar').value = p.feito; $('#progtxt').textContent = `${p.feito} de ${p.total} empresas`; } });
-      await saveSnapshot({ fonte: 'onvio', coletadoEm: Date.now(), docs: r.docs, totalEmpresas: ativas, qualidade: r.qualidade, parcial: r.qualidade.interrompida || (lim > 0 && lim < ativas), falhaCnd: falhaCnd || '' });
+      const guardada = { fonte: 'onvio', coletadoEm: Date.now(), docs: r.docs, totalEmpresas: ativas, qualidade: r.qualidade, parcial: r.qualidade.interrompida || (lim > 0 && lim < ativas), falhaCnd: falhaCnd || '' };
+      await saveSnapshot(guardada);
+      if (!guardada.parcial) await saveSnapshotCompleto(guardada);      // 0.45.25: a coleta completa também vira "o último resultado completo" (uma parcial depois não a apaga da tela)
       await dados(); onChanged?.();
       toast(r.qualidade.interrompida ? 'Coleta interrompida, dados parciais guardados' : `Coleta concluída: ${r.qualidade.lidas} empresas`, r.qualidade.interrompida ? 'warn' : 'ok');
     } catch (e) { falha(e); } finally { ocupado(false); $('#prog').hidden = true; aba(); }

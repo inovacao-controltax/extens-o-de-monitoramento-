@@ -63,3 +63,8 @@ test('diagnóstico sem nada guardado ainda é legível', () => {
   const t = montarDiagnostico({ versao: '1.0' });
   assert.match(t, /Nenhuma coleta real/); assert.match(t, /Nenhum erro registrado/);
 });
+
+test('0.45.25: CNPJ alfanumérico também é mascarado, e palavra comum em minúsculas não', () => {
+  const t = limparTexto('erro em 12.ABC.345/0001-95 e 12ABC345000195; Falha na leitura da pasta');
+  assert.ok(!/12\.ABC|12ABC345/.test(t), t); assert.match(t, /Falha na leitura da pasta/);
+});

@@ -13,18 +13,21 @@ const mm = n => String(n).padStart(2, '0');
 const valida = (m, a) => m >= 1 && m <= 12 && a >= 2000 && a <= 2099;
 const SEP = '[-_./ ]';
 
+// 0.45.25: palavra de número de documento antes ("NF 10 2026", "Doc 12 2026", "NF_102045"): o número solto não é competência
+const RX_DOC = /(?:^|[^a-z])(?:nf[-a-z]{0,3}|notas?|n[o.]{0,2}|num(?:ero)?|pedido|ped|doc(?:umento)?|protocolo|lote|parcela|contrato)\s*[-:.#_]*\s*$/;
+const depoisDeDoc = (t, ini) => RX_DOC.test(sa(t.slice(0, ini)));
 /** Todas as competências achadas num texto: [{ m, a, ini, fim }] (sem confundir com datas completas dd-mm-aaaa). */
 export function competenciasNoTexto(texto) {
   const t = String(texto ?? ''), out = [];
   const add = (m, a, ini, fim) => { if (valida(m, a)) out.push({ m, a, ini, fim }); };
   let r;
   const aaaaMm = new RegExp(`(?<![\\d])(20\\d{2})${SEP}(0?[1-9]|1[0-2])(?![\\d])(?![-./]\\d)`, 'g');      // 2026-10 (não 2026-10-15; "Folha 2026-10 2 via" vale)
-  while ((r = aaaaMm.exec(t))) add(+r[2], +r[1], r.index, r.index + r[0].length);
+  while ((r = aaaaMm.exec(t))) { if (/\d[ _]\d/.test(r[0]) && depoisDeDoc(t, r.index)) continue; add(+r[2], +r[1], r.index, r.index + r[0].length); }
   const mmAaaa = new RegExp(`(?<![\\d])(?<!\\d[-./])(0?[1-9]|1[0-2])${SEP}(20\\d{2})(?![\\d])`, 'g');           // 10-2026 (não 15-10-2026; "Recibo 3 10-2026" vale: o 3 é outro número)
-  while ((r = mmAaaa.exec(t))) add(+r[1], +r[2], r.index, r.index + r[0].length);
+  while ((r = mmAaaa.exec(t))) { if (/\d[ _]\d/.test(r[0]) && depoisDeDoc(t, r.index)) continue; add(+r[1], +r[2], r.index, r.index + r[0].length); }
   // MMAAAA colado, entre separadores (ex.: recibos da DCTF Web "Recibo_<cnpj>_082026_40_..."): só 6 dígitos exatos, nunca dentro de um número maior
   const colado = /(?<=^|[_\s-])(0[1-9]|1[0-2])(20\d{2})(?=$|[_\s.-])/g;
-  while ((r = colado.exec(t))) add(+r[1], +r[2], r.index, r.index + r[0].length);
+  while ((r = colado.exec(t))) { if (+r[2] < 2015 || +r[2] > 2040 || depoisDeDoc(t, r.index)) continue; add(+r[1], +r[2], r.index, r.index + r[0].length); }      // MMAAAA colado: ano plausível e fora de número de documento
   const sem = sa(t), porExtenso = new RegExp(`(?<![a-z])(${Object.keys(MESES).join('|')})(?:${SEP}+(?:de${SEP}+)?)(20\\d{2})(?![\\d])`, 'g');
   while ((r = porExtenso.exec(sem))) add(MESES[r[1]], +r[2], r.index, r.index + r[0].length);       // sem acento mantém o tamanho do texto
   return out;
@@ -55,7 +58,7 @@ export function mesSozinhoNoTexto(texto) {
   if (nums.length === 1) {
     const r = nums[0];
     // 0.45.21: número que acompanha "NF", "nota", "nº", "pedido"… é número de documento, não mês ("NF 12.pdf")
-    if (/(?:^|[^a-z])(?:nf[-a-z]{0,3}|notas?|n[o.]{0,2}|num(?:ero)?|pedido|ped|doc|protocolo|lote|parcela|folha de ponto)\s*[-:.#]*\s*$/.test(sa(t.slice(0, r.index)))) return null;
+    if (depoisDeDoc(t, r.index) || /folha de ponto\s*$/.test(sa(t.slice(0, r.index)))) return null;
     if (r[0].length === 2 && +r[0] >= 1 && +r[0] <= 12) return { m: +r[0], ini: r.index, fim: r.index + 2 };
     return null;
   }

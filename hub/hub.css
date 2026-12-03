@@ -370,3 +370,5 @@ body.com-ver .toast{right:calc(min(580px,94vw) + var(--sp-5));}
 .modal .actions .btn{max-width:100%;}
 .modal:has(.actions .btn:nth-child(4)){width:min(560px,100%);}
 .pn-ver{grid-template-columns:minmax(0,1fr);}
+/* 0.45.25: a confirmação (Renomear, lixeira…) fica acima do painel Ver aqui (580 px à direita), senão os botões ficavam cobertos */
+.overlay{z-index:70;}

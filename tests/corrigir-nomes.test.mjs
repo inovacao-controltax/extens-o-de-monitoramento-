@@ -79,3 +79,9 @@ test('0.45.21: número de documento não vira mês e competência ao lado de out
   assert.deepEqual(proporNome('Folha 2026-10 2 via.pdf', 'Pessoal', re, '2026-11-05'), { ok: true, novo: '10-2026 Folha 2 via.pdf', de: 'nome' });
   assert.equal(proporNome('09.zip', 'Fiscal/Apuração', re, '2026-10-16').de, 'mes');          // o caso de sempre continua
 });
+test('0.45.25: "NF 10 2026", "Doc 12 2026" e "NF_102045" não viram competência; "Guia 11 2026" e "Recibo_082026" continuam', () => {
+  const re = /^(0[1-9]|1[0-2])-20\d{2} .+/;
+  for (const n of ['NF 10 2026.pdf', 'Doc 12 2026.pdf', 'NF_102045.pdf', 'Pedido 05 2026.pdf']) assert.equal(proporNome(n, 'Fiscal', re, '2026-11-05').de, 'envio', n);
+  assert.deepEqual(proporNome('Guia 11 2026.pdf', 'Fiscal', re, '2026-12-01'), { ok: true, novo: '11-2026 Guia.pdf', de: 'nome' });
+  assert.deepEqual(proporNome('Recibo_082026.pdf', 'Fiscal', re, '2026-09-10'), { ok: true, novo: '08-2026 Recibo.pdf', de: 'nome' });
+});

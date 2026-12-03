@@ -18,7 +18,12 @@ export const LISTAS = [
   { chave: 'afastamento', lista: BR + 'employee-leave', tramites: BR + 'tickets', cliGrava: PADRAO },
   { chave: 'rubricas', lista: BR + 'payroll-entries', tramites: BR + 'payroll-entries', cliGrava: RUBRICAS },
 ];
-const dia = v => { const s = String(v || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : ''; };
+// 0.45.25: o dia é o de Brasília (um trâmite às 22h de 30/11 chega como 01/12 em UTC)
+const dia = v => {
+  const s = String(v || ''); if (!/^\d{4}-\d{2}-\d{2}/.test(s)) return '';
+  if (/T\d{2}:\d{2}.*(Z|[+-]\d{2}:?\d{2})$/.test(s)) { const t = Date.parse(s); if (!Number.isNaN(t)) { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t); } catch (e) { /* usa o dia escrito */ } } }
+  return s.slice(0, 10);
+};
 const HTTP = e => { const m = /HTTP (\d{3})/.exec(String(e && e.message)); return m ? Number(m[1]) : 0; };
 
 /** Dia (AAAA-MM-DD) do trâmite mais recente feito pelo CLIENTE (com ou sem anexo), ou ''. `topicos` = resposta de {tramites}/{id}/topics. */
@@ -66,7 +71,11 @@ export async function lerEnviosPorSolicitacao(fetcher, alvos, { desde, recorte, 
     for (let pag = 1; pag <= maxPaginas; pag++) {
       let d;
       try { d = await fetcher(`${API}${L.lista}?itemsPerPage=200&pageIndex=${pag}&orderBy=${encodeURIComponent('lastUpdated desc')}&expand=clientExpanded`); }
-      catch (e) { if (e instanceof AuthError) throw e; if ([401, 403, 404].includes(HTTP(e))) { if (pag === 1) semAcesso.push(L.chave); break; } throw e; }   // lista sem acesso nesta conta: segue as outras
+      catch (e) {
+        // 0.45.25: o leitor já devolve 401/403 como AuthError('HTTP 403'); isso é "sem acesso a esta lista" (a sessão é validada antes), não sessão perdida. Só o AuthError sem código (redirecionamento, página de login) interrompe
+        if ([401, 403, 404].includes(HTTP(e))) { if (pag === 1) semAcesso.push(L.chave); break; }
+        throw e;
+      }   // lista sem acesso nesta conta: segue as outras
       const itens = listaDe(d); lidas += itens.length;
       for (const it of itens) {
         const cod = it.clientExpanded && it.clientExpanded.code != null ? String(it.clientExpanded.code) : '';

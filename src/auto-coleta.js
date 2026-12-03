@@ -170,11 +170,18 @@ async function leituraRapida(cfg, snap, avisa) {
   } finally { andou.parar(); bate.parar(); }
   const atual = await loadSnapshot();
   const base = atual && atual.fonte === 'onvio' ? atual : snap;
-  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, [...new Set(r.docs.map(d => d.cnpj))]), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, marcas: { ...(base.marcas || {}), ...(r.marcas || {}) }, rapidaEm: Date.now(),
+  const novo = { ...base, docs: mesclarEmpresas(base.docs, r.docs, [...new Set([...(r.empresas || []).map(e => e.cnpj), ...r.docs.map(d => d.cnpj)].filter(Boolean))]), ver: { ...(base.ver || {}), ...(r.ver || {}) }, verEmpresa: { ...(base.verEmpresa || {}), ...(r.verEmpresa || {}) }, marcas: marcasDepois(base.marcas, r), rapidaEm: Date.now(),
     confere: base.confere && baseInc ? { ...base.confere, diferentes: base.confere.diferentes + ((r.qualidade.confere || {}).diferentes || 0) } : base.confere };
   await saveSnapshot(novo);
   if (!novo.lendo && !novo.parcial) await saveSnapshotCompleto(novo);
   avisa({ estado: 'ok', fimEm: Date.now(), feito: r.qualidade.lidas, total: alvo.length, msg: `Treinadas atualizadas: ${r.qualidade.lidas}`, rapida: true });
+}
+
+// 0.45.25: as marcas da leitura anterior valem só para as empresas que NÃO foram relidas agora; a relida cortada (sem marca nova) perde a antiga
+function marcasDepois(antes, r) {
+  const m = { ...(antes || {}), ...(r.marcas || {}) };
+  for (const e of r.empresas || []) { const k = e.cnpj || e.empresa; if (k && !(r.marcas || {})[k]) delete m[k]; }
+  return m;
 }
 
 /** Notificações da equipe do escritório (poucas chamadas): lê toda a equipe e guarda só nome, estado e sim/não. Falha aqui não derruba a leitura das empresas. */
