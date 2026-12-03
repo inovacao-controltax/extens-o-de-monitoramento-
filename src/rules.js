@@ -2,13 +2,16 @@
 // Formato dos dados brutos (o mesmo que as coletas reais das Fases 4 e 5 vão produzir):
 //   docs:  [{ empresa, cnpj, pasta: 'Fiscal/2026/11', arquivo, data: 'AAAA-MM-DD', origem: 'cliente'|'escritorio' }]
 //   users: [{ nome, setor, email, notificaTarefa: boolean, tarefasAtivas: number }]
+import { OPCOES_NOTIF } from './corrigir-notif.js';
 import { SETORES, compilePattern, normalizeCnpj, chaveDoGrupo, raizesDoGrupo } from './config.js';
 
 const DAY = 864e5;
 const norm = s => String(s ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const topFolder = pasta => String(pasta ?? '').split('/').map(s => s.trim()).filter(Boolean)[0] || '';
 const utcDay = iso => { const t = Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`); return Number.isNaN(t) ? null : t; };
-const today = now => utcDay(now.toISOString());
+// 0.45.21: "hoje" é o dia de Brasília (depois das 21h o UTC já é o dia seguinte)
+const diaBR = d => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d); } catch (e) { return d.toISOString().slice(0, 10); } };
+const today = now => utcDay(diaBR(now));
 const daysSince = (iso, now) => { const t = utcDay(iso); return t === null ? null : Math.floor((today(now) - t) / DAY); };
 
 /** Setor da empresa a partir da pasta de primeiro nível ("Outro" se não for um dos 4 setores). */
@@ -147,7 +150,8 @@ export function checkNotificacoesOnvio(notif, cfg = {}) {
   const out = [];
   for (const u of (notif && notif.itens) || []) {
     if (!u || u.estado !== 'configurado' || !u.cfg || u.nome === mod.nome) continue;
-    const difere = Object.keys(padrao).filter(k => k in u.cfg && u.cfg[k] !== padrao[k]);
+    // 0.45.21: só as opções que a correção sabe gravar (as 12 de Solicitações); diferença em outro campo (CND, documentos) nunca sairia da lista
+    const difere = OPCOES_NOTIF.filter(k => k in padrao && k in u.cfg && u.cfg[k] !== padrao[k]);
     if (difere.length) out.push({ nome: u.nome, contato: u.contato || '', campos: difere, motivo: difere.map(rotuloCampoNotif).slice(0, 4).join(', ') + (difere.length > 4 ? ` e mais ${difere.length - 4}` : ''), situacao: 'difere' });
   }
   return out.sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));

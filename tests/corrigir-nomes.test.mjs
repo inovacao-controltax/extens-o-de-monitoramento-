@@ -71,3 +71,11 @@ test('nada no nome nem na pasta: mês anterior ao envio, marcado para conferir',
   const r = planoDeCorrecao([{ cnpj: '1', pasta: 'Fiscal/EFD', arquivo: 'Recibo .pdf', docId: 'x', data: '2026-09-17' }], re, []);
   assert.deepEqual(r.prontas.map(x => [x.novo, x.de]), [['08-2026 Recibo.pdf', 'envio']]);
 });
+test('0.45.21: número de documento não vira mês e competência ao lado de outro número vale', () => {
+  const re = /^(0[1-9]|1[0-2])-20\d{2} .+/;
+  assert.equal(proporNome('NF 12.pdf', 'Fiscal/NF', re, '2026-11-05').de, 'envio');       // nunca 12-2025 por achar que 12 é mês
+  assert.equal(proporNome('NF-e 05.pdf', 'Fiscal', re, '2026-11-17').de, 'envio');
+  assert.deepEqual(proporNome('Recibo 3 10-2026.pdf', 'Fiscal', re, '2026-11-05'), { ok: true, novo: '10-2026 Recibo 3.pdf', de: 'nome' });
+  assert.deepEqual(proporNome('Folha 2026-10 2 via.pdf', 'Pessoal', re, '2026-11-05'), { ok: true, novo: '10-2026 Folha 2 via.pdf', de: 'nome' });
+  assert.equal(proporNome('09.zip', 'Fiscal/Apuração', re, '2026-10-16').de, 'mes');          // o caso de sempre continua
+});

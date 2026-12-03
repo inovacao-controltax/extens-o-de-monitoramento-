@@ -878,3 +878,21 @@ test('limitado: erro de servidor isolado não reduz; 4 em 50 chamadas reduzem em
   await Promise.all(Array.from({ length: 300 }, () => so404('x').catch(() => {})));
   assert.equal(so404.estatisticas().reducoesPorErro, 0);
 });
+test('0.45.21: quem saiu do escritório mas enviou em muitas empresas não vira cliente (lista da equipe só tem ativos)', () => {
+  const g = n => n.toString(16).padStart(32, '0');
+  const docs = [];
+  for (let i = 0; i < 12; i++) docs.push({ empresa: 'E' + i, cnpj: String(20000000 + i) + '000100', arquivo: 'a' + i + '.pdf', autor: g(7) });       // ex-funcionário: 12 empresas
+  docs.push({ empresa: 'E0', cnpj: '20000000000100', arquivo: 'c.pdf', autor: g(8) });                                                         // cliente: 1 empresa
+  docs.push({ empresa: 'E1', cnpj: '20000001000100', arquivo: 'd.pdf', autor: g(900) });                                                       // equipe ativa
+  classificarAutores(docs, { equipeIds: new Set([g(900)]) });
+  assert.equal(docs.find(d => d.arquivo === 'a3.pdf').origem, 'escritorio');
+  assert.equal(docs.find(d => d.arquivo === 'c.pdf').origem, 'cliente');
+  assert.equal(docs.find(d => d.arquivo === 'd.pdf').origem, 'escritorio');
+});
+test('0.45.21: notificação só difere nas opções que a correção grava', () => {
+  const op = { newTicketEmail: false, newTopicEmail: true };
+  const notif = { modelo: { nome: 'M', estado: 'configurado', campos: { ...op, cndNova: true } }, itens: [
+    { nome: 'A', contato: 'a', estado: 'configurado', cfg: { ...op, cndNova: false } },          // só difere em CND: fora
+    { nome: 'B', contato: 'b', estado: 'configurado', cfg: { newTicketEmail: true, newTopicEmail: true, cndNova: true } }] };      // difere numa opção de Solicitações
+  assert.deepEqual(checkNotificacoesOnvio(notif, {}).map(x => x.nome), ['B']);
+});

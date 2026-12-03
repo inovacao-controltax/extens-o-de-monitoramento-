@@ -18,9 +18,9 @@ export function competenciasNoTexto(texto) {
   const t = String(texto ?? ''), out = [];
   const add = (m, a, ini, fim) => { if (valida(m, a)) out.push({ m, a, ini, fim }); };
   let r;
-  const aaaaMm = new RegExp(`(?<![\\d])(20\\d{2})${SEP}(0?[1-9]|1[0-2])(?![\\d])(?!${SEP}\\d)`, 'g');      // 2026-10 (não 2026-10-15)
+  const aaaaMm = new RegExp(`(?<![\\d])(20\\d{2})${SEP}(0?[1-9]|1[0-2])(?![\\d])(?![-./]\\d)`, 'g');      // 2026-10 (não 2026-10-15; "Folha 2026-10 2 via" vale)
   while ((r = aaaaMm.exec(t))) add(+r[2], +r[1], r.index, r.index + r[0].length);
-  const mmAaaa = new RegExp(`(?<![\\d])(?<!\\d${SEP})(0?[1-9]|1[0-2])${SEP}(20\\d{2})(?![\\d])`, 'g');           // 10-2026 (não 15-10-2026)
+  const mmAaaa = new RegExp(`(?<![\\d])(?<!\\d[-./])(0?[1-9]|1[0-2])${SEP}(20\\d{2})(?![\\d])`, 'g');           // 10-2026 (não 15-10-2026; "Recibo 3 10-2026" vale: o 3 é outro número)
   while ((r = mmAaaa.exec(t))) add(+r[1], +r[2], r.index, r.index + r[0].length);
   // MMAAAA colado, entre separadores (ex.: recibos da DCTF Web "Recibo_<cnpj>_082026_40_..."): só 6 dígitos exatos, nunca dentro de um número maior
   const colado = /(?<=^|[_\s-])(0[1-9]|1[0-2])(20\d{2})(?=$|[_\s.-])/g;
@@ -54,6 +54,8 @@ export function mesSozinhoNoTexto(texto) {
   const t = String(texto ?? ''), nums = [...t.matchAll(/\d+/g)];
   if (nums.length === 1) {
     const r = nums[0];
+    // 0.45.21: número que acompanha "NF", "nota", "nº", "pedido"… é número de documento, não mês ("NF 12.pdf")
+    if (/(?:^|[^a-z])(?:nf[-a-z]{0,3}|notas?|n[o.]{0,2}|num(?:ero)?|pedido|ped|doc|protocolo|lote|parcela|folha de ponto)\s*[-:.#]*\s*$/.test(sa(t.slice(0, r.index)))) return null;
     if (r[0].length === 2 && +r[0] >= 1 && +r[0] <= 12) return { m: +r[0], ini: r.index, fim: r.index + 2 };
     return null;
   }
